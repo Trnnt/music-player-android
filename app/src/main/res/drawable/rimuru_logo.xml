@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="128dp"
+    android:height="128dp"
+    android:viewportWidth="128"
+    android:viewportHeight="128">
+
+    <!-- Volumetric gradient 3D slime body -->
+    <path
+        android:pathData="M 64,24 C 88,24 114,52 114,80 C 114,100 94,104 64,104 C 34,104 14,100 14,80 C 14,52 40,24 64,24 Z">
+        <gradient
+            android:startX="64"
+            android:startY="24"
+            android:endX="64"
+            android:endY="104"
+            android:type="linear">
+            <!-- Luminous top highlight transitioning to rich royal blue base -->
+            <item android:offset="0.0" android:color="#FFE0F8FE" />
+            <item android:offset="0.25" android:color="#FF82E1E9" />
+            <item android:offset="0.7" android:color="#FF24B2F5" />
+            <item android:offset="1.0" android:color="#FF0077C2" />
+        </gradient>
+    </path>
+
+    <!-- Translucent cute pink blush cheeks -->
+    <path
+        android:pathData="M 28,82 C 28,78 36,78 36,82 C 36,86 28,86 28,82 Z"
+        android:fillColor="#55FF5252" />
+    <path
+        android:pathData="M 92,82 C 92,78 100,78 100,82 C 100,86 92,86 92,82 Z"
+        android:fillColor="#55FF5252" />
+
+    <!-- Smiling cute slime closed eyes -->
+    <path
+        android:pathData="M 40,70 C 44,63 48,63 52,70"
+        android:strokeColor="#FF004C8C"
+        android:strokeWidth="3.5"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M 76,70 C 80,63 84,63 88,70"
+        android:strokeColor="#FF004C8C"
+        android:strokeWidth="3.5"
+        android:strokeLineCap="round" />
+
+    <!-- 3D Jelly Light Reflection Highlights -->
+    <path
+        android:pathData="M 44,40 C 44,36 50,36 50,40 C 50,44 44,44 44,40 Z"
+        android:fillColor="#70FFFFFF" />
+    <path
+        android:pathData="M 36,48 C 36,46 39,46 39,48 C 39,50 36,50 36,48 Z"
+        android:fillColor="#50FFFFFF" />
+
+</vector>

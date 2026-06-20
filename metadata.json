@@ -1,0 +1,6 @@
+{
+  "name": "Music Player",
+  "description": "A beautiful, premium music player with an interactive arc carousel, turntable card, and Firebase authentication.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
