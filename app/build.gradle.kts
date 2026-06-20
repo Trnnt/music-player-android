@@ -20,31 +20,26 @@ android {
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
 
-  signingConfigs {
-    create("release") {
-      val keystorePath = System.getenv("KEYSTORE_PATH") ?: "${rootDir}/my-upload-key.jks"
-      storeFile = file(keystorePath)
-      storePassword = System.getenv("STORE_PASSWORD")
-      keyAlias = "upload"
-      keyPassword = System.getenv("KEY_PASSWORD")
-    }
-    create("debugConfig") {
-      storeFile = file("${rootDir}/debug.keystore")
-      storePassword = "android"
-      keyAlias = "androiddebugkey"
-      keyPassword = "android"
-    }
-  }
-
   buildTypes {
     release {
       isCrunchPngs = false
       isMinifyEnabled = false
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-      signingConfig = signingConfigs.getByName("release")
+      // Release signing: uses env vars when set (CI/CD), otherwise unsigned
+      val keystorePath = System.getenv("KEYSTORE_PATH")
+      val storePass = System.getenv("STORE_PASSWORD")
+      val keyPass = System.getenv("KEY_PASSWORD")
+      if (keystorePath != null && storePass != null && keyPass != null) {
+        signingConfig = signingConfigs.create("release").apply {
+          storeFile = file(keystorePath)
+          storePassword = storePass
+          keyAlias = System.getenv("KEY_ALIAS") ?: "upload"
+          keyPassword = keyPass
+        }
+      }
     }
     debug {
-      signingConfig = signingConfigs.getByName("debugConfig")
+      // Uses Android's auto-generated debug signing — works on all machines and CI
     }
   }
   compileOptions {
