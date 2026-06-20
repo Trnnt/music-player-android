@@ -1,0 +1,109 @@
+name: Build & Release APK
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:  # allows manual trigger from GitHub UI
+
+jobs:
+  build:
+    name: Build Debug APK
+    runs-on: ubuntu-latest
+
+    steps:
+      # ── 1. Checkout code ──────────────────────────────────────────────
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # ── 2. Set up JDK 17 ──────────────────────────────────────────────
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      # ── 3. Cache Gradle to speed up future builds ─────────────────────
+      - name: Cache Gradle packages
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-
+
+      # ── 4. Create local.properties with Android SDK path ─────────────
+      - name: Create local.properties
+        run: echo "sdk.dir=$ANDROID_SDK_ROOT" >> local.properties
+
+      # ── 5. Create .env file with API keys from GitHub Secrets ─────────
+      - name: Create .env file
+        run: |
+          echo "GEMINI_API_KEY=${{ secrets.GEMINI_API_KEY || 'AIzaSyDummyKeyValueHereForCompilation' }}" >> .env
+          echo "FIREBASE_PROJECT_ID=${{ secrets.FIREBASE_PROJECT_ID || 'music-player-default-id' }}" >> .env
+          echo "FIREBASE_API_KEY=${{ secrets.FIREBASE_API_KEY || 'AIzaSyDummyKeyValueHereForCompilation' }}" >> .env
+          echo "FIREBASE_APPLICATION_ID=${{ secrets.FIREBASE_APPLICATION_ID || '1:0000000000:android:0000000000000000000000' }}" >> .env
+          echo "FIREBASE_DATABASE_URL=${{ secrets.FIREBASE_DATABASE_URL || 'https://music-player-default-id-default-rtdb.firebaseio.com' }}" >> .env
+
+      # ── 6. Make gradlew executable ────────────────────────────────────
+      - name: Grant execute permission for gradlew
+        run: chmod +x gradlew
+
+      # ── 7. Build Debug APK ────────────────────────────────────────────
+      - name: Build Debug APK
+        run: ./gradlew assembleDebug --no-daemon
+
+      # ── 8. Get version name for release tag ───────────────────────────
+      - name: Get version info
+        id: version
+        run: |
+          echo "date=$(date +'%Y%m%d-%H%M')" >> $GITHUB_OUTPUT
+          echo "sha=$(echo ${{ github.sha }} | cut -c1-7)" >> $GITHUB_OUTPUT
+
+      # ── 9. Rename APK to something friendly ──────────────────────────
+      - name: Rename APK
+        run: |
+          mv app/build/outputs/apk/debug/app-debug.apk \
+             app/build/outputs/apk/debug/GreatSageAudio-${{ steps.version.outputs.date }}-${{ steps.version.outputs.sha }}.apk
+
+      # ── 10. Upload APK as workflow artifact (always available) ────────
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: GreatSageAudio-debug-${{ steps.version.outputs.sha }}
+          path: app/build/outputs/apk/debug/*.apk
+          retention-days: 30
+
+      # ── 11. Create GitHub Release with APK attached ───────────────────
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ steps.version.outputs.date }}-${{ steps.version.outputs.sha }}
+          name: "🎵 Great Sage Audio — Build ${{ steps.version.outputs.date }}"
+          body: |
+            ## Great Sage Audio — Automated Build
+
+            **Commit:** `${{ github.sha }}`
+            **Branch:** `${{ github.ref_name }}`
+            **Built on:** ${{ steps.version.outputs.date }}
+
+            ### 📲 How to Install
+            1. Download the `.apk` file below
+            2. On your Android phone, open the APK file
+            3. If prompted, enable **"Install from unknown sources"** in Settings
+            4. Tap Install and enjoy!
+
+            ### ✨ What's in this build
+            - ✅ Search plays the correct song (index-mismatch bug fixed)
+            - ✅ iTunes online streaming — search finds songs from the internet
+            - ✅ Live loading spinner while online results are fetching
+            - ✅ Fallback cloud streaming when no online match is found
+            - ✅ Bookmarks/Favorites use object-based playback
+
+            > ⚠️ This is a **debug build** for sharing & testing. Not minified.
+          files: app/build/outputs/apk/debug/*.apk
+          draft: false
+          prerelease: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
