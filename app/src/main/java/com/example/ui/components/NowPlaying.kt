@@ -37,6 +37,8 @@ import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.VolumeMute
 import androidx.compose.material.icons.rounded.VolumeDown
 import androidx.compose.material.icons.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Check
 
 @Composable
 fun NowPlaying(
@@ -59,6 +61,8 @@ fun NowPlaying(
     onShuffleToggle: () -> Unit,
     onMinimize: () -> Unit,
     onSeek: (Int) -> Unit,
+    downloadStates: Map<Int, String> = emptyMap(),
+    onDownloadClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -171,12 +175,14 @@ fun NowPlaying(
                 )
                 .background(Color.White, RoundedCornerShape(28.dp))
         ) {
+            val isOnline = activeSong.contentUri?.startsWith("jiosaavn://") == true || activeSong.contentUri?.startsWith("http") == true
             // Nested vinyl disc with arm
             VinylRecord(
                 initials = activeSong.initials,
                 isPlaying = isPlaying,
                 modifier = Modifier.align(Alignment.Center),
-                imageUrl = activeSong.imageUrl
+                imageUrl = activeSong.imageUrl,
+                isOnline = isOnline
             )
         }
 
@@ -209,7 +215,7 @@ fun NowPlaying(
 
         Spacer(modifier = Modifier.height(18.dp))
 
-        // THE 3 ACTION BUTTONS (LIKE, SHUFFLE, REPEAT)
+        // THE 4 ACTION BUTTONS (LIKE, SHUFFLE, REPEAT, DOWNLOAD)
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.Center,
@@ -235,7 +241,7 @@ fun NowPlaying(
                 )
             }
 
-            Spacer(modifier = Modifier.width(36.dp))
+            Spacer(modifier = Modifier.width(24.dp))
 
             // Shuffle
             Box(
@@ -257,7 +263,7 @@ fun NowPlaying(
                 )
             }
 
-            Spacer(modifier = Modifier.width(36.dp))
+            Spacer(modifier = Modifier.width(24.dp))
 
             // Repeat (Single Loop)
             Box(
@@ -277,6 +283,52 @@ fun NowPlaying(
                     tint = if (isSingleLoop) Color(0xFF1A56DB) else Color(0xFF666666),
                     modifier = Modifier.size(20.dp)
                 )
+            }
+
+            // Download (or Downloaded checkmark)
+            val downloadState = downloadStates[activeSong.id]
+            val isOnline = activeSong.contentUri?.startsWith("jiosaavn://") == true || activeSong.contentUri?.startsWith("http") == true
+            
+            Spacer(modifier = Modifier.width(24.dp))
+
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .shadow(elevation = 1.dp, shape = CircleShape)
+                    .background(
+                        color = when {
+                            !isOnline || downloadState == "Downloaded" -> Color(0xFFE8F5E9)
+                            downloadState == "Downloading" -> Color(0xFFFFF3E0)
+                            else -> Color(0xFFF0F0F0)
+                        },
+                        shape = CircleShape
+                    )
+                    .clickable(enabled = isOnline && downloadState != "Downloading" && downloadState != "Downloaded") {
+                        onDownloadClick()
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                if (isOnline && downloadState == "Downloading") {
+                    androidx.compose.material3.CircularProgressIndicator(
+                        modifier = Modifier.size(20.dp),
+                        color = Color(0xFFFF9800),
+                        strokeWidth = 2.dp
+                    )
+                } else if (!isOnline || downloadState == "Downloaded") {
+                    Icon(
+                        imageVector = Icons.Rounded.Check,
+                        contentDescription = "Downloaded to Device",
+                        tint = Color(0xFF2E7D32),
+                        modifier = Modifier.size(20.dp)
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Rounded.Download,
+                        contentDescription = "Download Song",
+                        tint = Color(0xFF666666),
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
             }
         }
 

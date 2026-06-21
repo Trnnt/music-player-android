@@ -100,6 +100,7 @@ fun MainScreen(
     val isSingleLoop by viewModel.isSingleLoop.collectAsState()
     val isShuffle by viewModel.isShuffle.collectAsState()
     val volume by viewModel.volume.collectAsState()
+    val downloadStates by viewModel.downloadStates.collectAsState()
 
     var selectedTab by remember { mutableStateOf("explore") }
     var showGreatSage by remember { mutableStateOf(false) }
@@ -1550,7 +1551,9 @@ fun MainScreen(
                         onSingleLoopToggle = { viewModel.toggleSingleLoop() },
                         onShuffleToggle = { viewModel.toggleShuffle() },
                         onMinimize = { viewModel.setScreen("miniplayer") },
-                        onSeek = { targetSecs -> viewModel.setCurrentTime(targetSecs) }
+                        onSeek = { targetSecs -> viewModel.setCurrentTime(targetSecs) },
+                        downloadStates = downloadStates,
+                        onDownloadClick = { viewModel.downloadSong(context, song) }
                     )
                 }
             }

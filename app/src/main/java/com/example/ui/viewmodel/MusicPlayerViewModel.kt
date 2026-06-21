@@ -7,6 +7,11 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import android.provider.MediaStore
 import android.content.ContentUris
+import android.content.ContentValues
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.media.MediaScannerConnection
 import com.example.BuildConfig
 import com.example.data.Song
 import com.example.data.MusicPlayerManager
@@ -24,6 +29,14 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.io.File
+import java.io.FileOutputStream
+import java.io.InputStream
+import java.util.concurrent.TimeUnit
 
 class MusicPlayerViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -60,6 +73,10 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
     val isSingleLoop = MusicPlayerManager.isSingleLoop
     val isShuffle = MusicPlayerManager.isShuffle
     val volume = MusicPlayerManager.volume
+
+    // Download states flow
+    private val _downloadStates = MutableStateFlow<Map<Int, String>>(emptyMap())
+    val downloadStates = _downloadStates.asStateFlow()
 
     // Audio adjustments bridging
     val bassBoostPower = MusicPlayerManager.bassBoostPower
@@ -216,7 +233,8 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
             MediaStore.Audio.Media.TITLE,
             MediaStore.Audio.Media.ARTIST,
             MediaStore.Audio.Media.DATE_ADDED,
-            MediaStore.Audio.Media.DURATION
+            MediaStore.Audio.Media.DURATION,
+            MediaStore.Audio.Media.ALBUM_ID
         )
         
         val selection = "${MediaStore.Audio.Media.IS_MUSIC} != 0"
@@ -235,6 +253,7 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
                 val titleColumn = c.getColumnIndexOrThrow(MediaStore.Audio.Media.TITLE)
                 val artistColumn = c.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST)
                 val durationColumn = c.getColumnIndex(MediaStore.Audio.Media.DURATION)
+                val albumIdColumn = c.getColumnIndex(MediaStore.Audio.Media.ALBUM_ID)
                 
                 val beautifulColors = listOf("#C8C8D0", "#D4C5A0", "#2A2A2A", "#888888", "#8B4040", "#A0A8B8", "#606070", "#1A1A1A", "#4A6E8A", "#6C5B7B")
                 
@@ -243,11 +262,21 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
                     val title = c.getString(titleColumn) ?: "Unknown Track"
                     val artist = c.getString(artistColumn) ?: "Unknown Artist"
                     val id = c.getLong(idColumn)
+                    val albumId = if (albumIdColumn != -1) c.getLong(albumIdColumn) else -1L
                     
                     val contentUri = ContentUris.withAppendedId(
                         MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
                         id
                     ).toString()
+                    
+                    val artworkUri = if (albumId != -1L) {
+                        ContentUris.withAppendedId(
+                            Uri.parse("content://media/external/audio/albumart"),
+                            albumId
+                        ).toString()
+                    } else {
+                        null
+                    }
                     
                     val durationMs = if (durationColumn != -1) c.getLong(durationColumn) else 169000L
                     val durationSecs = if (durationMs > 0) (durationMs / 1000).toInt() else 169
@@ -261,7 +290,8 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
                             artist = if (artist == "<unknown>" || artist.isEmpty()) "Unknown Artist" else artist,
                             colorHex = colorHex,
                             contentUri = contentUri,
-                            duration = durationSecs
+                            duration = durationSecs,
+                            imageUrl = artworkUri
                         )
                     )
                 }
@@ -271,6 +301,136 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
         }
         
         MusicPlayerManager.setSongs(tempSongs)
+    }
+
+    fun downloadSong(context: Context, song: Song) {
+        val uriStr = song.contentUri ?: return
+        if (!uriStr.startsWith("jiosaavn://") && !uriStr.startsWith("http")) {
+            try {
+                android.widget.Toast.makeText(context, "Song is already locally stored.", android.widget.Toast.LENGTH_SHORT).show()
+            } catch (t: Throwable) {}
+            return
+        }
+
+        viewModelScope.launch(Dispatchers.IO) {
+            _downloadStates.value = _downloadStates.value + (song.id to "Downloading")
+            withContext(Dispatchers.Main) {
+                try {
+                    android.widget.Toast.makeText(context, "Downloading \"${song.title}\"...", android.widget.Toast.LENGTH_SHORT).show()
+                } catch (t: Throwable) {}
+            }
+
+            try {
+                val resolvedUri = if (uriStr.startsWith("jiosaavn://")) {
+                    val encrypted = uriStr.removePrefix("jiosaavn://")
+                    OnlineMusicService.resolveJioSaavnUrl(encrypted)
+                } else {
+                    uriStr
+                }
+
+                if (resolvedUri.isNullOrEmpty()) {
+                    throw Exception("Could not resolve song stream URL.")
+                }
+
+                val client = OkHttpClient.Builder()
+                    .connectTimeout(30, TimeUnit.SECONDS)
+                    .readTimeout(30, TimeUnit.SECONDS)
+                    .build()
+
+                val request = Request.Builder()
+                    .url(resolvedUri)
+                    .header("Referer", "https://www.jiosaavn.com/")
+                    .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
+                    .get()
+                    .build()
+
+                client.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) {
+                        throw Exception("HTTP error code: ${response.code}")
+                    }
+                    val body = response.body ?: throw Exception("Response body is empty.")
+                    body.byteStream().use { inputStream ->
+                        val cleanTitle = song.title.replace("[\\\\/:*?\"<>|]".toRegex(), "_")
+                        val cleanArtist = song.artist.replace("[\\\\/:*?\"<>|]".toRegex(), "_")
+                        val filename = "$cleanTitle - $cleanArtist.mp3"
+
+                        val success = saveSongToMediaStore(context, inputStream, filename, song.title, song.artist)
+                        if (success) {
+                            _downloadStates.value = _downloadStates.value + (song.id to "Downloaded")
+                            withContext(Dispatchers.Main) {
+                                try {
+                                    android.widget.Toast.makeText(context, "\"${song.title}\" downloaded successfully!", android.widget.Toast.LENGTH_LONG).show()
+                                } catch (t: Throwable) {}
+                                checkAndLoadSongs(context)
+                            }
+                        } else {
+                            throw Exception("Failed to write track file to MediaStore.")
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                Log.e("MusicPlayerVM", "Failed to download song: ${e.message}", e)
+                _downloadStates.value = _downloadStates.value + (song.id to "Failed")
+                withContext(Dispatchers.Main) {
+                    try {
+                        android.widget.Toast.makeText(context, "Download failed: ${e.localizedMessage}", android.widget.Toast.LENGTH_LONG).show()
+                    } catch (t: Throwable) {}
+                }
+            }
+        }
+    }
+
+    private fun saveSongToMediaStore(
+        context: Context,
+        inputStream: InputStream,
+        filename: String,
+        title: String,
+        artist: String
+    ): Boolean {
+        return try {
+            val resolver = context.contentResolver
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val contentValues = ContentValues().apply {
+                    put(MediaStore.Audio.Media.DISPLAY_NAME, filename)
+                    put(MediaStore.Audio.Media.TITLE, title)
+                    put(MediaStore.Audio.Media.ARTIST, artist)
+                    put(MediaStore.Audio.Media.MIME_TYPE, "audio/mpeg")
+                    put(MediaStore.Audio.Media.RELATIVE_PATH, Environment.DIRECTORY_MUSIC + "/AcousticDownloads")
+                    put(MediaStore.Audio.Media.IS_PENDING, 1)
+                }
+
+                val uri = resolver.insert(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, contentValues) ?: return false
+                resolver.openOutputStream(uri).use { outputStream ->
+                    if (outputStream == null) return false
+                    inputStream.copyTo(outputStream)
+                }
+
+                contentValues.clear()
+                contentValues.put(MediaStore.Audio.Media.IS_PENDING, 0)
+                resolver.update(uri, contentValues, null, null)
+                true
+            } else {
+                val musicDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC)
+                val targetDir = File(musicDir, "AcousticDownloads")
+                if (!targetDir.exists()) {
+                    targetDir.mkdirs()
+                }
+                val file = File(targetDir, filename)
+                FileOutputStream(file).use { outputStream ->
+                    inputStream.copyTo(outputStream)
+                }
+                MediaScannerConnection.scanFile(
+                    context,
+                    arrayOf(file.absolutePath),
+                    arrayOf("audio/mpeg"),
+                    null
+                )
+                true
+            }
+        } catch (e: Exception) {
+            Log.e("MusicPlayerVM", "Error saving file to public music storage", e)
+            false
+        }
     }
 
     private fun initializeFirebase(context: Context) {
