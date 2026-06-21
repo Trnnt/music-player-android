@@ -493,122 +493,157 @@ object MusicPlayerManager {
         UserHabitTracker.trackSongPlay(context, song)
         val uriStr = song.contentUri
         if (!uriStr.isNullOrEmpty()) {
-            try {
-                val newPlayer = MediaPlayer()
-                mediaPlayer = newPlayer
-                newPlayer.apply {
-                    setDataSource(context, Uri.parse(uriStr))
-                    setOnPreparedListener { mp ->
-                        if (mp != mediaPlayer) {
-                            try {
-                                mp.stop()
-                                mp.release()
-                            } catch (e: Throwable) {}
-                            return@setOnPreparedListener
+            scope.launch(Dispatchers.Main) {
+                try {
+                    val resolvedUri = if (uriStr.startsWith("jiosaavn://")) {
+                        val encrypted = uriStr.removePrefix("jiosaavn://")
+                        val resolved = withContext(Dispatchers.IO) {
+                            com.example.service.OnlineMusicService.resolveJioSaavnUrl(encrypted)
                         }
-                        val durationMs = mp.duration
-                        if (durationMs > 0) {
-                            _totalDuration.value = durationMs / 1000
-                            // Sync current song metadata duration
-                            scope.launch {
-                                val currentList = _songs.value.toMutableList()
-                                val activeIdx = _activeIndex.value
-                                if (activeIdx in currentList.indices) {
-                                    val currentSong = currentList[activeIdx]
-                                    if (currentSong.duration != durationMs / 1000) {
-                                        currentList[activeIdx] = currentSong.copy(duration = durationMs / 1000)
-                                        _songs.value = currentList
-                                    }
-                                }
-                            }
-                        }
-                        if (_isPlaying.value) {
-                            mp.start()
-                            applyAudioEffects()
-                        }
-                        // Perform the transition gracefully
-                        if (isAuto) {
-                            startCrossfade(oldPlayer, mp)
+                        resolved ?: ""
+                    } else {
+                        uriStr
+                    }
+
+                    if (resolvedUri.isEmpty()) {
+                        Log.e("MusicPlayerManager", "Resolved URL is empty for $uriStr")
+                        try {
+                            android.widget.Toast.makeText(context, "URL resolution failed. Loading fallback...", android.widget.Toast.LENGTH_SHORT).show()
+                        } catch (t: Throwable) {}
+                        val fallbackIdx = (Math.abs(song.title.hashCode()) % 16) + 1
+                        val fallbackUrl = "https://www.soundhelix.com/examples/mp3/SoundHelix-Song-$fallbackIdx.mp3"
+                        playSongWithUrl(context, fallbackUrl, song, oldPlayer, isAuto)
+                        return@launch
+                    }
+
+                    val newPlayer = MediaPlayer()
+                    mediaPlayer = newPlayer
+                    newPlayer.apply {
+                        val headers = if (resolvedUri.contains("saavncdn.com")) {
+                            mapOf(
+                                "Referer" to "https://www.jiosaavn.com/",
+                                "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+                            )
+                        } else null
+
+                        if (headers != null) {
+                            setDataSource(context, Uri.parse(resolvedUri), headers)
                         } else {
-                            try { mp.setVolume(_volume.value, _volume.value) } catch (e: Throwable) {}
+                            setDataSource(context, Uri.parse(resolvedUri))
                         }
-                    }
-                    setOnCompletionListener { mp ->
-                        if (mp == mediaPlayer && !isCrossfadeTriggeredForCurrent) {
-                            playNextSong(isAuto = true)
-                        }
-                    }
-                    setOnErrorListener { mp, what, extra ->
-                        if (mp == mediaPlayer) {
-                            Log.e("MusicPlayerManager", "MediaPlayer error for $uriStr: what=$what, extra=$extra.")
-                            if (uriStr != null && !uriStr.startsWith("http") && !uriStr.contains("soundhelix.com")) {
-                                Log.w("MusicPlayerManager", "Local media player error, falling back to online stream...")
-                                scope.launch(Dispatchers.Main) {
-                                    try {
-                                        android.widget.Toast.makeText(
-                                            context,
-                                            "Streaming \"${song.title}\" from Online Backup...",
-                                            android.widget.Toast.LENGTH_SHORT
-                                        ).show()
-                                    } catch (t: Throwable) {}
-                                    
-                                    val fallbackIdx = (Math.abs(song.title.hashCode()) % 16) + 1
-                                    val fallbackUrl = "https://www.soundhelix.com/examples/mp3/SoundHelix-Song-$fallbackIdx.mp3"
-                                    playSongWithUrl(context, fallbackUrl, song, oldPlayer, isAuto)
-                                }
-                            } else {
-                                scope.launch(Dispatchers.Main) {
-                                    try {
-                                        android.widget.Toast.makeText(
-                                            context,
-                                            "Stream connection lost. Advancing track...",
-                                            android.widget.Toast.LENGTH_SHORT
-                                        ).show()
-                                    } catch (t: Throwable) {}
-                                    delay(800)
-                                    if (mp == mediaPlayer) {
-                                        playNextSong(isAuto = true)
+
+                        setOnPreparedListener { mp ->
+                            if (mp != mediaPlayer) {
+                                try {
+                                    mp.stop()
+                                    mp.release()
+                                } catch (e: Throwable) {}
+                                return@setOnPreparedListener
+                            }
+                            val durationMs = mp.duration
+                            if (durationMs > 0) {
+                                _totalDuration.value = durationMs / 1000
+                                // Sync current song metadata duration
+                                scope.launch {
+                                    val currentList = _songs.value.toMutableList()
+                                    val activeIdx = _activeIndex.value
+                                    if (activeIdx in currentList.indices) {
+                                        val currentSong = currentList[activeIdx]
+                                        if (currentSong.duration != durationMs / 1000) {
+                                            currentList[activeIdx] = currentSong.copy(duration = durationMs / 1000)
+                                            _songs.value = currentList
+                                        }
                                     }
                                 }
                             }
+                            if (_isPlaying.value) {
+                                mp.start()
+                                applyAudioEffects()
+                            }
+                            // Perform the transition gracefully
+                            if (isAuto) {
+                                startCrossfade(oldPlayer, mp)
+                            } else {
+                                try { mp.setVolume(_volume.value, _volume.value) } catch (e: Throwable) {}
+                            }
                         }
-                        true
+                        setOnCompletionListener { mp ->
+                            if (mp == mediaPlayer && !isCrossfadeTriggeredForCurrent) {
+                                playNextSong(isAuto = true)
+                            }
+                        }
+                        setOnErrorListener { mp, what, extra ->
+                            if (mp == mediaPlayer) {
+                                Log.e("MusicPlayerManager", "MediaPlayer error for $resolvedUri: what=$what, extra=$extra.")
+                                if (uriStr != null && !uriStr.startsWith("http") && !uriStr.contains("soundhelix.com") && !uriStr.startsWith("jiosaavn://")) {
+                                    Log.w("MusicPlayerManager", "Local media player error, falling back to online stream...")
+                                    scope.launch(Dispatchers.Main) {
+                                        try {
+                                            android.widget.Toast.makeText(
+                                                context,
+                                                "Streaming \"${song.title}\" from Online Backup...",
+                                                android.widget.Toast.LENGTH_SHORT
+                                            ).show()
+                                        } catch (t: Throwable) {}
+                                        
+                                        val fallbackIdx = (Math.abs(song.title.hashCode()) % 16) + 1
+                                        val fallbackUrl = "https://www.soundhelix.com/examples/mp3/SoundHelix-Song-$fallbackIdx.mp3"
+                                        playSongWithUrl(context, fallbackUrl, song, oldPlayer, isAuto)
+                                    }
+                                } else {
+                                    scope.launch(Dispatchers.Main) {
+                                        try {
+                                            android.widget.Toast.makeText(
+                                                context,
+                                                "Stream connection lost. Advancing track...",
+                                                android.widget.Toast.LENGTH_SHORT
+                                            ).show()
+                                        } catch (t: Throwable) {}
+                                        delay(800)
+                                        if (mp == mediaPlayer) {
+                                            playNextSong(isAuto = true)
+                                        }
+                                    }
+                                }
+                            }
+                            true
+                        }
+                        prepareAsync()
                     }
-                    prepareAsync()
-                }
-            } catch (e: Throwable) {
-                Log.e("MusicPlayerManager", "Error preparing MediaPlayer for $uriStr", e)
-                if (uriStr != null && !uriStr.startsWith("http") && !uriStr.contains("soundhelix.com")) {
-                    Log.w("MusicPlayerManager", "Exception setting up local file, falling back to online stream...")
-                    try {
-                        android.widget.Toast.makeText(
-                            context,
-                            "Streaming \"${song.title}\" from Online Backup...",
-                            android.widget.Toast.LENGTH_SHORT
-                        ).show()
-                    } catch (t: Throwable) {}
-                    
-                    val fallbackIdx = (Math.abs(song.title.hashCode()) % 16) + 1
-                    val fallbackUrl = "https://www.soundhelix.com/examples/mp3/SoundHelix-Song-$fallbackIdx.mp3"
-                    playSongWithUrl(context, fallbackUrl, song, oldPlayer, isAuto)
-                } else {
-                    mediaPlayer = null
-                    try {
-                        oldPlayer?.stop()
-                        oldPlayer?.release()
-                    } catch (ex: Throwable) {}
-                    // Automatically transition to the next song if setup fails, to prevent a hard lock
-                    scope.launch(Dispatchers.Main) {
+                } catch (e: Throwable) {
+                    Log.e("MusicPlayerManager", "Error preparing MediaPlayer for $uriStr", e)
+                    if (uriStr != null && !uriStr.startsWith("http") && !uriStr.contains("soundhelix.com") && !uriStr.startsWith("jiosaavn://")) {
+                        Log.w("MusicPlayerManager", "Exception setting up local file, falling back to online stream...")
                         try {
                             android.widget.Toast.makeText(
                                 context,
-                                "Playback setup failed. Loading next track...",
+                                "Streaming \"${song.title}\" from Online Backup...",
                                 android.widget.Toast.LENGTH_SHORT
                             ).show()
                         } catch (t: Throwable) {}
-                        delay(1200)
-                        if (mediaPlayer == null) {
-                            playNextSong(isAuto = true)
+                        
+                        val fallbackIdx = (Math.abs(song.title.hashCode()) % 16) + 1
+                        val fallbackUrl = "https://www.soundhelix.com/examples/mp3/SoundHelix-Song-$fallbackIdx.mp3"
+                        playSongWithUrl(context, fallbackUrl, song, oldPlayer, isAuto)
+                    } else {
+                        mediaPlayer = null
+                        try {
+                            oldPlayer?.stop()
+                            oldPlayer?.release()
+                        } catch (ex: Throwable) {}
+                        // Automatically transition to the next song if setup fails, to prevent a hard lock
+                        scope.launch(Dispatchers.Main) {
+                            try {
+                                android.widget.Toast.makeText(
+                                    context,
+                                    "Playback setup failed. Loading next track...",
+                                    android.widget.Toast.LENGTH_SHORT
+                                ).show()
+                            } catch (t: Throwable) {}
+                            delay(1200)
+                            if (mediaPlayer == null) {
+                                playNextSong(isAuto = true)
+                            }
                         }
                     }
                 }
@@ -655,7 +690,19 @@ object MusicPlayerManager {
             val newPlayer = MediaPlayer()
             mediaPlayer = newPlayer
             newPlayer.apply {
-                setDataSource(context, Uri.parse(url))
+                val headers = if (url.contains("saavncdn.com")) {
+                    mapOf(
+                        "Referer" to "https://www.jiosaavn.com/",
+                        "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+                    )
+                } else null
+
+                if (headers != null) {
+                    setDataSource(context, Uri.parse(url), headers)
+                } else {
+                    setDataSource(context, Uri.parse(url))
+                }
+
                 setOnPreparedListener { mp ->
                     if (mp != mediaPlayer) {
                         try {

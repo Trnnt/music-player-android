@@ -23,7 +23,8 @@ android {
   buildTypes {
     release {
       isCrunchPngs = false
-      isMinifyEnabled = false
+      isMinifyEnabled = true
+      isShrinkResources = true
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
       // Release signing: uses env vars when set (CI/CD), otherwise unsigned
       val keystorePath = System.getenv("KEYSTORE_PATH")

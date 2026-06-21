@@ -9,6 +9,7 @@ import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.async
 
 object OnlineMusicService {
     private const val TAG = "OnlineMusicService"
@@ -27,11 +28,49 @@ object OnlineMusicService {
         if (query.isBlank()) return@withContext emptyList()
         
         try {
+            val normalDeferred = async { searchSingleQuery(query, 15) }
+            val remixDeferred = async { searchSingleQuery("$query remix", 6) }
+            val reverbDeferred = async { searchSingleQuery("$query reverb", 6) }
+            val lofiDeferred = async { searchSingleQuery("$query lofi", 6) }
+            
+            val normal = normalDeferred.await()
+            val remix = remixDeferred.await()
+            val reverb = reverbDeferred.await()
+            val lofi = lofiDeferred.await()
+            
+            val combined = mutableListOf<Song>()
+            val seenIds = mutableSetOf<Int>()
+            
+            // Add normal results first
+            for (song in normal) {
+                if (seenIds.add(song.id)) {
+                    combined.add(song)
+                }
+            }
+            // Add remix, reverb, lofi results
+            val secondary = remix + reverb + lofi
+            for (song in secondary) {
+                if (seenIds.add(song.id)) {
+                    combined.add(song)
+                }
+            }
+            
+            return@withContext combined
+        } catch (e: Exception) {
+            Log.e(TAG, "Exception during combined search: ${e.message}", e)
+            return@withContext emptyList()
+        }
+    }
+
+    private suspend fun searchSingleQuery(query: String, limit: Int): List<Song> = withContext(Dispatchers.IO) {
+        if (query.isBlank()) return@withContext emptyList()
+        try {
             val encodedQuery = URLEncoder.encode(query, "UTF-8")
-            val url = "https://api.jamendo.com/v3.0/tracks/?client_id=3dce8b55&format=json&limit=15&namesearch=$encodedQuery"
+            val url = "https://www.jiosaavn.com/api.php?__call=search.getResults&p=1&n=$limit&q=$encodedQuery&_format=json&_marker=0&api_version=4&ctx=web6dot0"
             
             val request = Request.Builder()
                 .url(url)
+                .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
                 .get()
                 .build()
                 
@@ -48,18 +87,58 @@ object OnlineMusicService {
                 val songsList = mutableListOf<Song>()
                 for (i in 0 until resultsArray.length()) {
                     val item = resultsArray.getJSONObject(i)
-                    val trackName = item.optString("name", "Unknown Title")
-                    val artistName = item.optString("artist_name", "Unknown Artist")
-                    val audioUrl = item.optString("audio", "")
+                    val trackName = item.optString("title", "Unknown Title")
+                        .replace("&quot;", "\"")
+                        .replace("&amp;", "&")
+                        .replace("&#039;", "'")
                     
-                    // Skip items that don't have a valid playable URL
-                    if (audioUrl.isNullOrEmpty()) continue
+                    val image = item.optString("image", "")
+                    val artworkUrl = if (image.isNotEmpty()) {
+                        image.replace("150x150", "500x500")
+                    } else {
+                        ""
+                    }
                     
-                    val artworkUrl = item.optString("image", item.optString("album_image", ""))
-                    val durationSecs = item.optInt("duration", 169)
+                    val moreInfo = item.optJSONObject("more_info") ?: continue
+                    val encryptedMediaUrl = moreInfo.optString("encrypted_media_url", "")
+                    if (encryptedMediaUrl.isNullOrEmpty()) continue
                     
-                    // Use track ID if numerical/parsable, else fallback to deterministic hash
-                    val uniqueId = item.optString("id").toIntOrNull() ?: Math.abs((trackName + artistName + audioUrl).hashCode())
+                    val durationStr = moreInfo.optString("duration", "169")
+                    val durationSecs = durationStr.toIntOrNull() ?: 169
+                    
+                    // Parse artist name
+                    var artistName = "Unknown Artist"
+                    val artistMap = moreInfo.optJSONObject("artistMap")
+                    if (artistMap != null) {
+                        val primaryArtists = artistMap.optJSONArray("primary_artists")
+                        if (primaryArtists != null && primaryArtists.length() > 0) {
+                            artistName = primaryArtists.getJSONObject(0).optString("name", "Unknown Artist")
+                        } else {
+                            val artists = artistMap.optJSONArray("artists")
+                            if (artists != null && artists.length() > 0) {
+                                artistName = artists.getJSONObject(0).optString("name", "Unknown Artist")
+                            }
+                        }
+                    }
+                    if (artistName == "Unknown Artist") {
+                        val music = moreInfo.optString("music", "")
+                        if (music.isNotEmpty()) {
+                            artistName = music
+                        } else {
+                            val subtitle = item.optString("subtitle", "")
+                            if (subtitle.isNotEmpty()) {
+                                artistName = subtitle.split("-").first().trim()
+                            }
+                        }
+                    }
+                    
+                    artistName = artistName
+                        .replace("&quot;", "\"")
+                        .replace("&amp;", "&")
+                        .replace("&#039;", "'")
+
+                    val songId = item.optString("id", "")
+                    val uniqueId = Math.abs(songId.hashCode())
                     val colorHex = beautifulColors[Math.abs(trackName.hashCode()) % beautifulColors.size]
                     
                     songsList.add(
@@ -68,7 +147,7 @@ object OnlineMusicService {
                             title = trackName,
                             artist = artistName,
                             colorHex = colorHex,
-                            contentUri = audioUrl,
+                            contentUri = "jiosaavn://$encryptedMediaUrl",
                             duration = durationSecs,
                             imageUrl = artworkUrl
                         )
@@ -77,8 +156,38 @@ object OnlineMusicService {
                 return@withContext songsList
             }
         } catch (e: Exception) {
-            Log.e(TAG, "Exception during online search: ${e.message}", e)
+            Log.e(TAG, "Exception during single query search ($query): ${e.message}", e)
             return@withContext emptyList()
         }
     }
+
+    suspend fun resolveJioSaavnUrl(encryptedUrl: String): String? = withContext(Dispatchers.IO) {
+        try {
+            val encodedUrl = URLEncoder.encode(encryptedUrl, "UTF-8")
+            val url = "https://www.jiosaavn.com/api.php?__call=song.generateAuthToken&url=$encodedUrl&bitrate=320&api_version=4&_format=json&ctx=web6dot0&_marker=0"
+            
+            val request = Request.Builder()
+                .url(url)
+                .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
+                .get()
+                .build()
+                
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) {
+                    Log.e(TAG, "Failed resolving URL: ${response.code}")
+                    return@withContext null
+                }
+                val body = response.body?.string() ?: return@withContext null
+                val json = JSONObject(body)
+                val authUrl = json.optString("auth_url", "")
+                if (authUrl.isNotEmpty()) {
+                    return@withContext authUrl
+                }
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Error resolving JioSaavn URL", e)
+        }
+        return@withContext null
+    }
 }
+

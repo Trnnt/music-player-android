@@ -1044,183 +1044,51 @@ fun MainScreen(
                             }
                         } else {
                         // Search results mode takes entire vertical weight
-                        Column(
+                        LazyColumn(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .weight(1.5f)
-                                .clickable(
-                                    interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
-                                    indication = null
-                                ) {
-                                    focusManager.clearFocus()
-                                    keyboardController?.hide()
-                                }
+                                .weight(1.5f),
+                            contentPadding = PaddingValues(bottom = 140.dp)
                         ) {
                             // Filtered device songs
                             if (filteredSongs.isNotEmpty()) {
-                                Text(
-                                    text = "Device Storage Matches (${filteredSongs.size})",
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = theme.textPrimary,
-                                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp)
-                                )
-                                SongList(
-                                    songs = filteredSongs,
-                                    activeSong = if (isPlayerActive) activeSong else null,
-                                    onSongClick = { selectedSong ->
-                                        focusManager.clearFocus()
-                                        keyboardController?.hide()
-                                        viewModel.playSong(selectedSong)
-                                        if (!(isPlayerActive && activeSong != null)) {
-                                            viewModel.setScreen("nowplaying")
-                                        }
-                                    },
-                                    onPlayClick = {
-                                        focusManager.clearFocus()
-                                        keyboardController?.hide()
-                                        viewModel.setPlaying(true)
-                                        if (!(isPlayerActive && activeSong != null)) {
-                                            viewModel.setScreen("nowplaying")
-                                        }
-                                    },
-                                    modifier = Modifier.fillMaxWidth().weight(1f)
-                                )
-                            }
-
-                            // Online / fallback cloud suggestions
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Text(
-                                text = "Online Stream Library Matches",
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = theme.textPrimary,
-                                modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp)
-                            )
-
-                            if (isOnlineSearching) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = 24.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    androidx.compose.material3.CircularProgressIndicator(
-                                        color = theme.primary,
-                                        modifier = Modifier.size(32.dp)
+                                item {
+                                    Text(
+                                        text = "Device Storage Matches (${filteredSongs.size})",
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = theme.textPrimary,
+                                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp)
                                     )
                                 }
-                            } else if (onlineMatches.isNotEmpty()) {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = 4.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    onlineMatches.forEach { song ->
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .clickable { 
-                                                    focusManager.clearFocus()
-                                                    keyboardController?.hide()
-                                                    viewModel.playSong(song)
-                                                    if (!(isPlayerActive && activeSong != null)) {
-                                                        viewModel.setScreen("nowplaying")
-                                                    }
-                                                }
-                                                .padding(horizontal = 20.dp, vertical = 6.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(40.dp)
-                                                    .clip(RoundedCornerShape(8.dp))
-                                                    .background(song.color),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                Text(song.initials, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                                                if (!song.imageUrl.isNullOrEmpty()) {
-                                                    coil.compose.AsyncImage(
-                                                        model = song.imageUrl,
-                                                        contentDescription = "Online Album Art",
-                                                        modifier = Modifier.fillMaxSize(),
-                                                        contentScale = androidx.compose.ui.layout.ContentScale.Crop
-                                                    )
-                                                }
-                                            }
-                                            Spacer(modifier = Modifier.width(12.dp))
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Text(song.title, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = theme.textPrimary)
-                                                Text(song.artist, fontSize = 11.sp, color = theme.textSecondary)
-                                            }
-                                            Box(
-                                                modifier = Modifier
-                                                    .background(theme.primary.copy(alpha = 0.15f), RoundedCornerShape(10.dp))
-                                                    .padding(horizontal = 10.dp, vertical = 4.dp)
-                                            ) {
-                                                Text("Stream Online", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = theme.primary)
-                                            }
-                                        }
-                                    }
-                                }
-                            } else {
-                                if (searchVal.isNotBlank()) {
-                                    val dynamicSong = remember(searchVal) {
-                                        val beautifulColors = listOf("#6C5B7B", "#5B7B6C", "#7B6C5B", "#8B4040", "#4A6E8A", "#2A2A2A")
-                                        val colorHex = beautifulColors[(searchVal.hashCode() and 0x7FFFFFFF) % beautifulColors.size]
-                                        val listImages = listOf(
-                                            "https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=300&q=80",
-                                            "https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=300&q=80",
-                                            "https://images.unsplash.com/photo-1470225620780-dba8ba36b745?w=300&q=80",
-                                            "https://images.unsplash.com/photo-1498038432885-c6f3f1b912ee?w=300&q=80",
-                                            "https://images.unsplash.com/photo-1507838153414-b4b713384a76?w=300&q=80",
-                                            "https://images.unsplash.com/photo-1511379938547-c1f69419868d?w=300&q=80",
-                                            "https://images.unsplash.com/photo-1459749411175-04bf5292ceea?w=300&q=80",
-                                            "https://images.unsplash.com/photo-1516450360452-9312f5e86fc7?w=300&q=80",
-                                            "https://images.unsplash.com/photo-1446776811953-b23d57bd21aa?w=300&q=80",
-                                            "https://images.unsplash.com/photo-1508700115892-45ecd05ae2ad?w=300&q=80",
-                                            "https://images.unsplash.com/photo-1451187580459-43490279c0fa?w=300&q=80",
-                                            "https://images.unsplash.com/photo-1515621061946-eff1c2a352bd?w=300&q=80"
-                                        )
-                                        val imgUrl = listImages[(searchVal.hashCode() and 0x7FFFFFFF) % listImages.size]
-                                        Song(
-                                            id = 9999,
-                                            title = searchVal,
-                                            artist = "Online Audio Network",
-                                            colorHex = colorHex,
-                                            contentUri = "https://www.soundhelix.com/examples/mp3/SoundHelix-Song-4.mp3",
-                                            duration = 302,
-                                            imageUrl = imgUrl
-                                        )
-                                    }
-                                    
+                                items(filteredSongs) { selectedSong ->
+                                    val isActive = (selectedSong.id == activeSong?.id && isPlayerActive)
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .clickable { 
+                                            .clickable {
                                                 focusManager.clearFocus()
                                                 keyboardController?.hide()
-                                                viewModel.playSong(dynamicSong)
+                                                viewModel.playSong(selectedSong)
                                                 if (!(isPlayerActive && activeSong != null)) {
                                                     viewModel.setScreen("nowplaying")
                                                 }
                                             }
-                                            .padding(horizontal = 20.dp, vertical = 8.dp),
+                                            .padding(horizontal = 20.dp, vertical = 6.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Box(
                                             modifier = Modifier
                                                 .size(40.dp)
                                                 .clip(RoundedCornerShape(8.dp))
-                                                .background(dynamicSong.color),
+                                                .background(selectedSong.color),
                                             contentAlignment = Alignment.Center
                                         ) {
-                                            Text(dynamicSong.initials, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                                            if (!dynamicSong.imageUrl.isNullOrEmpty()) {
+                                            Text(selectedSong.initials, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                            if (!selectedSong.imageUrl.isNullOrEmpty()) {
                                                 coil.compose.AsyncImage(
-                                                    model = dynamicSong.imageUrl,
-                                                    contentDescription = "Dynamic Cover Art",
+                                                    model = selectedSong.imageUrl,
+                                                    contentDescription = "Cover Album Art",
                                                     modifier = Modifier.fillMaxSize(),
                                                     contentScale = androidx.compose.ui.layout.ContentScale.Crop
                                                 )
@@ -1228,15 +1096,169 @@ fun MainScreen(
                                         }
                                         Spacer(modifier = Modifier.width(12.dp))
                                         Column(modifier = Modifier.weight(1f)) {
-                                            Text("Play \"$searchVal\"", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = theme.textPrimary)
-                                            Text("Instant Cloud Server streaming", fontSize = 11.sp, color = theme.textSecondary)
+                                            Text(selectedSong.title, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = theme.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text(selectedSong.artist, fontSize = 11.sp, color = theme.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         }
                                         Box(
                                             modifier = Modifier
-                                                .background(Color(0xFF4CAF50).copy(alpha = 0.15f), RoundedCornerShape(10.dp))
-                                                .padding(horizontal = 10.dp, vertical = 5.dp)
+                                                .background(if (isActive) theme.primary else theme.primary.copy(alpha = 0.15f), RoundedCornerShape(10.dp))
+                                                .padding(horizontal = 10.dp, vertical = 4.dp)
                                         ) {
-                                            Text("Live Cloud", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = if (theme.isDark) Color(0xFF81C784) else Color(0xFF2E7D32))
+                                            Text(if (isActive) "Playing" else "Device", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = if (isActive) Color.White else theme.primary)
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Online / fallback cloud suggestions
+                            item {
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text(
+                                    text = "Online Stream Library Matches",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = theme.textPrimary,
+                                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp)
+                                )
+                            }
+
+                            if (isOnlineSearching) {
+                                item {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 24.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        androidx.compose.material3.CircularProgressIndicator(
+                                            color = theme.primary,
+                                            modifier = Modifier.size(32.dp)
+                                        )
+                                    }
+                                }
+                            } else if (onlineMatches.isNotEmpty()) {
+                                items(onlineMatches) { song ->
+                                    val isActive = (song.id == activeSong?.id && isPlayerActive)
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable { 
+                                                focusManager.clearFocus()
+                                                keyboardController?.hide()
+                                                viewModel.playSong(song)
+                                                if (!(isPlayerActive && activeSong != null)) {
+                                                    viewModel.setScreen("nowplaying")
+                                                }
+                                            }
+                                            .padding(horizontal = 20.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(40.dp)
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(song.color),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(song.initials, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                            if (!song.imageUrl.isNullOrEmpty()) {
+                                                coil.compose.AsyncImage(
+                                                    model = song.imageUrl,
+                                                    contentDescription = "Online Album Art",
+                                                    modifier = Modifier.fillMaxSize(),
+                                                    contentScale = androidx.compose.ui.layout.ContentScale.Crop
+                                                )
+                                            }
+                                        }
+                                        Spacer(modifier = Modifier.width(12.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(song.title, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = theme.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text(song.artist, fontSize = 11.sp, color = theme.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .background(if (isActive) theme.primary else theme.primary.copy(alpha = 0.15f), RoundedCornerShape(10.dp))
+                                                .padding(horizontal = 10.dp, vertical = 4.dp)
+                                        ) {
+                                            Text(if (isActive) "Playing" else "Stream Online", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = if (isActive) Color.White else theme.primary)
+                                        }
+                                    }
+                                }
+                            } else {
+                                if (searchVal.isNotBlank()) {
+                                    item {
+                                        val dynamicSong = remember(searchVal) {
+                                            val beautifulColors = listOf("#6C5B7B", "#5B7B6C", "#7B6C5B", "#8B4040", "#4A6E8A", "#2A2A2A")
+                                            val colorHex = beautifulColors[(searchVal.hashCode() and 0x7FFFFFFF) % beautifulColors.size]
+                                            val listImages = listOf(
+                                                "https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=300&q=80",
+                                                "https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=300&q=80",
+                                                "https://images.unsplash.com/photo-1470225620780-dba8ba36b745?w=300&q=80",
+                                                "https://images.unsplash.com/photo-1498038432885-c6f3f1b912ee?w=300&q=80",
+                                                "https://images.unsplash.com/photo-1507838153414-b4b713384a76?w=300&q=80",
+                                                "https://images.unsplash.com/photo-1511379938547-c1f69419868d?w=300&q=80",
+                                                "https://images.unsplash.com/photo-1459749411175-04bf5292ceea?w=300&q=80",
+                                                "https://images.unsplash.com/photo-1516450360452-9312f5e86fc7?w=300&q=80",
+                                                "https://images.unsplash.com/photo-1446776811953-b23d57bd21aa?w=300&q=80",
+                                                "https://images.unsplash.com/photo-1508700115892-45ecd05ae2ad?w=300&q=80",
+                                                "https://images.unsplash.com/photo-1451187580459-43490279c0fa?w=300&q=80",
+                                                "https://images.unsplash.com/photo-1515621061946-eff1c2a352bd?w=300&q=80"
+                                            )
+                                            val imgUrl = listImages[(searchVal.hashCode() and 0x7FFFFFFF) % listImages.size]
+                                            Song(
+                                                id = 9999,
+                                                title = searchVal,
+                                                artist = "Online Audio Network",
+                                                colorHex = colorHex,
+                                                contentUri = "https://www.soundhelix.com/examples/mp3/SoundHelix-Song-4.mp3",
+                                                duration = 302,
+                                                imageUrl = imgUrl
+                                            )
+                                        }
+                                        
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clickable { 
+                                                    focusManager.clearFocus()
+                                                    keyboardController?.hide()
+                                                    viewModel.playSong(dynamicSong)
+                                                    if (!(isPlayerActive && activeSong != null)) {
+                                                        viewModel.setScreen("nowplaying")
+                                                    }
+                                                }
+                                                .padding(horizontal = 20.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(40.dp)
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .background(dynamicSong.color),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text(dynamicSong.initials, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                                if (!dynamicSong.imageUrl.isNullOrEmpty()) {
+                                                    coil.compose.AsyncImage(
+                                                        model = dynamicSong.imageUrl,
+                                                        contentDescription = "Dynamic Cover Art",
+                                                        modifier = Modifier.fillMaxSize(),
+                                                        contentScale = androidx.compose.ui.layout.ContentScale.Crop
+                                                    )
+                                                }
+                                            }
+                                            Spacer(modifier = Modifier.width(12.dp))
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text("Play \"$searchVal\"", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = theme.textPrimary)
+                                                Text("Instant Cloud Server streaming", fontSize = 11.sp, color = theme.textSecondary)
+                                            }
+                                            Box(
+                                                modifier = Modifier
+                                                    .background(Color(0xFF4CAF50).copy(alpha = 0.15f), RoundedCornerShape(10.dp))
+                                                    .padding(horizontal = 10.dp, vertical = 5.dp)
+                                            ) {
+                                                Text("Live Cloud", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = if (theme.isDark) Color(0xFF81C784) else Color(0xFF2E7D32))
+                                            }
                                         }
                                     }
                                 }
