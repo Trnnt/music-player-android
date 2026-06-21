@@ -7,7 +7,7 @@ on:
 
 jobs:
   build:
-    name: Build Debug APK
+    name: Build Release APK
     runs-on: ubuntu-latest
     permissions:
       contents: write   # Required to create GitHub Releases and upload APK assets
@@ -58,9 +58,9 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
-      # ── 8. Build Debug APK ────────────────────────────────────────────
-      - name: Build Debug APK
-        run: ./gradlew assembleDebug --no-daemon --no-configuration-cache --stacktrace
+      # ── 8. Build Release APK ──────────────────────────────────────────
+      - name: Build Release APK
+        run: ./gradlew assembleRelease --no-daemon --no-configuration-cache --stacktrace
 
       # ── 9. Get version info for release tag ───────────────────────────
       - name: Get version info
@@ -72,15 +72,15 @@ jobs:
       # ── 10. Rename APK to a friendly name ────────────────────────────
       - name: Rename APK
         run: |
-          mv app/build/outputs/apk/debug/app-debug.apk \
-             app/build/outputs/apk/debug/GreatSageAudio-${{ steps.version.outputs.date }}-${{ steps.version.outputs.sha }}.apk
+          mv app/build/outputs/apk/release/app-release.apk \
+             app/build/outputs/apk/release/GreatSageAudio-${{ steps.version.outputs.date }}-${{ steps.version.outputs.sha }}.apk
 
       # ── 11. Upload APK as workflow artifact ───────────────────────────
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: GreatSageAudio-debug-${{ steps.version.outputs.sha }}
-          path: app/build/outputs/apk/debug/*.apk
+          name: GreatSageAudio-release-${{ steps.version.outputs.sha }}
+          path: app/build/outputs/apk/release/*.apk
           retention-days: 30
 
       # ── 12. Create GitHub Release with APK attached ───────────────────
@@ -88,9 +88,9 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: build-${{ steps.version.outputs.date }}-${{ steps.version.outputs.sha }}
-          name: "🎵 Great Sage Audio — Build ${{ steps.version.outputs.date }}"
+          name: "🎵 Great Sage Audio — Release Build ${{ steps.version.outputs.date }}"
           body: |
-            ## Great Sage Audio — Automated Build
+            ## Great Sage Audio — Automated Production Build
 
             **Commit:** `${{ github.sha }}`
             **Branch:** `${{ github.ref_name }}`
@@ -103,14 +103,14 @@ jobs:
             4. Tap Install and enjoy!
 
             ### ✨ What's in this build
-            - ✅ Search plays the correct song (index-mismatch bug fixed)
-            - ✅ iTunes online streaming — search finds real songs from the internet
-            - ✅ Live loading spinner while online results are fetching
-            - ✅ Fallback cloud streaming when no online match is found
-            - ✅ Bookmarks/Favorites use object-based playback
+            - 🔒 **R8 Obfuscation & Obfuscated Code**: Fully minified and code-hardened release package to prevent reverse engineering or direct cloning.
+            - 🌐 **JioSaavn API Search Provider**: Migrated online search flows to JioSaavn API to support full-length streaming, including smart query expansion (remix, reverb, lofi).
+            - ⚡ **CDN Bypass Playback**: Dynamic header injection (`Referer`, `User-Agent`) bypasses `saavncdn.com` server 403 blocks.
+            - 📜 **LazyColumn Scroll UI**: Search results are fully scrollable with support for local and cloud matches.
+            - 🔄 **State Consistency**: Dynamic active state highlights.
 
-            > ⚠️ This is a **debug build** for sharing & testing.
-          files: app/build/outputs/apk/debug/*.apk
+            > 🛡️ This build is fully minified, optimized, and secure.
+          files: app/build/outputs/apk/release/*.apk
           draft: false
           prerelease: false
         env:

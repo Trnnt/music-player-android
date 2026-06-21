@@ -37,6 +37,8 @@ android {
           keyAlias = System.getenv("KEY_ALIAS") ?: "upload"
           keyPassword = keyPass
         }
+      } else {
+        signingConfig = signingConfigs.getByName("debug")
       }
     }
     debug {
