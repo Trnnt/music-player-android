@@ -28,7 +28,7 @@ object OnlineMusicService {
         
         try {
             val encodedQuery = URLEncoder.encode(query, "UTF-8")
-            val url = "https://itunes.apple.com/search?term=$encodedQuery&media=music&limit=15"
+            val url = "https://api.jamendo.com/v3.0/tracks/?client_id=3dce8b55&format=json&limit=15&namesearch=$encodedQuery"
             
             val request = Request.Builder()
                 .url(url)
@@ -48,19 +48,18 @@ object OnlineMusicService {
                 val songsList = mutableListOf<Song>()
                 for (i in 0 until resultsArray.length()) {
                     val item = resultsArray.getJSONObject(i)
-                    val trackName = item.optString("trackName", "Unknown Title")
-                    val artistName = item.optString("artistName", "Unknown Artist")
-                    val previewUrl = item.optString("previewUrl", "")
+                    val trackName = item.optString("name", "Unknown Title")
+                    val artistName = item.optString("artist_name", "Unknown Artist")
+                    val audioUrl = item.optString("audio", "")
                     
                     // Skip items that don't have a valid playable URL
-                    if (previewUrl.isNullOrEmpty()) continue
+                    if (audioUrl.isNullOrEmpty()) continue
                     
-                    val artworkUrl = item.optString("artworkUrl100", "")
-                    val durationMillis = item.optLong("trackTimeMillis", 169000L)
-                    val durationSecs = (durationMillis / 1000).toInt()
+                    val artworkUrl = item.optString("image", item.optString("album_image", ""))
+                    val durationSecs = item.optInt("duration", 169)
                     
-                    // Generate a unique, deterministic ID to avoid key collisions
-                    val uniqueId = Math.abs((trackName + artistName + previewUrl).hashCode())
+                    // Use track ID if numerical/parsable, else fallback to deterministic hash
+                    val uniqueId = item.optString("id").toIntOrNull() ?: Math.abs((trackName + artistName + audioUrl).hashCode())
                     val colorHex = beautifulColors[Math.abs(trackName.hashCode()) % beautifulColors.size]
                     
                     songsList.add(
@@ -69,7 +68,7 @@ object OnlineMusicService {
                             title = trackName,
                             artist = artistName,
                             colorHex = colorHex,
-                            contentUri = previewUrl,
+                            contentUri = audioUrl,
                             duration = durationSecs,
                             imageUrl = artworkUrl
                         )
