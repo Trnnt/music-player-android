@@ -39,6 +39,9 @@ import androidx.compose.material.icons.rounded.VolumeDown
 import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Subject
+import androidx.compose.animation.core.tween
+import com.example.utils.LyricsParser
 
 @Composable
 fun NowPlaying(
@@ -66,9 +69,36 @@ fun NowPlaying(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val themeColors = LocalPlayerTheme.current
+
+    var isLyricsVisible by remember { mutableStateOf(false) }
+    
+    val mockLyrics = remember(activeSong) {
+        val lrc = """
+            [00:00.00] (Instrumental Intro)
+            [00:05.00] Yeah... feeling the vibe
+            [00:10.00] Every time I close my eyes
+            [00:15.00] I can see the horizon shining
+            [00:20.50] Dreams are calling out to me
+            [00:25.00] Let the music set you free
+            [00:30.00] (Chorus)
+            [00:32.00] And we fly high!
+            [00:35.00] Touching the stars in the night
+            [00:40.00] Nothing can hold us down
+            [00:45.00] We rule this town
+            [00:50.00] (Guitar Solo)
+            [01:05.00] Through the rain and the storm
+            [01:10.00] The beat keeps us warm
+            [01:15.00] (Chorus)
+            [01:18.00] And we fly high!
+            [01:23.00] Touching the stars in the night
+            [01:28.00] Yeah, we rule this town...
+            [01:35.00] (Fading out...)
+        """.trimIndent()
+        LyricsParser.parseLrc(lrc)
+    }
 
     // Helper mm:ss timestamp formatter
-    val themeColors = LocalPlayerTheme.current
     val fmt = { s: Int ->
         val mins = s / 60
         val secs = s % 60
@@ -150,15 +180,30 @@ fun NowPlaying(
                     .padding(horizontal = 8.dp)
             )
 
-            // Three dot menu button "···"
-            Text(
-                text = "···",
-                fontSize = 24.sp,
-                color = themeColors.textSecondary,
-                modifier = Modifier
-                    .clickable { onMenuClick() }
-                    .padding(horizontal = 8.dp)
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                // Lyrics toggle
+                Icon(
+                    imageVector = Icons.Rounded.Subject,
+                    contentDescription = "Toggle Lyrics",
+                    tint = if (isLyricsVisible) themeColors.primary else themeColors.textSecondary,
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clickable { isLyricsVisible = !isLyricsVisible }
+                        .padding(horizontal = 4.dp)
+                )
+                
+                Spacer(modifier = Modifier.width(16.dp))
+
+                // Three dot menu button "···"
+                Text(
+                    text = "···",
+                    fontSize = 24.sp,
+                    color = themeColors.textSecondary,
+                    modifier = Modifier
+                        .clickable { onMenuClick() }
+                        .padding(horizontal = 8.dp)
+                )
+            }
         }
 
         // TURNTABLE CARD
@@ -175,13 +220,42 @@ fun NowPlaying(
                 )
                 .background(Color.White, RoundedCornerShape(28.dp))
         ) {
-            // Nested vinyl disc with arm
-            VinylRecord(
-                initials = activeSong.initials,
-                isPlaying = isPlaying,
-                modifier = Modifier.align(Alignment.Center),
-                imageUrl = activeSong.imageUrl
-            )
+            androidx.compose.animation.Crossfade(
+                targetState = isLyricsVisible,
+                animationSpec = tween(500),
+                modifier = Modifier.fillMaxSize()
+            ) { showLyrics ->
+                if (showLyrics) {
+                    LyricsView(
+                        lyrics = mockLyrics,
+                        currentTimeSecs = currentTime,
+                        onSeek = { onSeek(it) },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        // Nested vinyl disc with arm
+                        VinylRecord(
+                            initials = activeSong.initials,
+                            isPlaying = isPlaying,
+                            modifier = Modifier.align(Alignment.Center),
+                            imageUrl = activeSong.imageUrl,
+                            onDoubleTapHeart = {
+                                if (!isFavorite) {
+                                    onFavoriteToggle()
+                                }
+                            },
+                            onScratch = { dragAmount ->
+                                // Scratching logic: 1px drag = ~0.2 seconds
+                                val deltaSeconds = dragAmount * 0.2f
+                                val maxRange = totalDuration.coerceAtLeast(1)
+                                val newTime = (currentTime + deltaSeconds).toInt().coerceIn(0, maxRange)
+                                onSeek(newTime)
+                            }
+                        )
+                    }
+                }
+            }
         }
 
         // METADATA SONG INFO
@@ -456,6 +530,14 @@ fun NowPlaying(
             onPrevClick = onPrevClick,
             onPlayPauseClick = onPlayPauseClick,
             onNextClick = onNextClick,
+            onRewind = {
+                val newTime = (currentCurrentTime - 2).coerceAtLeast(0)
+                currentOnSeek(newTime)
+            },
+            onFastForward = {
+                val newTime = (currentCurrentTime + 2).coerceAtMost(currentTotalDuration.coerceAtLeast(1))
+                currentOnSeek(newTime)
+            },
             modifier = Modifier.padding(top = 28.dp, bottom = 24.dp)
         )
     }

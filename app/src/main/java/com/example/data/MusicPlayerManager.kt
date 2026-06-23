@@ -26,12 +26,22 @@ object MusicPlayerManager {
     private val audioFocusChangeListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
         when (focusChange) {
             AudioManager.AUDIOFOCUS_LOSS,
-            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT,
-            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
                 if (_isPlaying.value) {
                     scope.launch(Dispatchers.Main) {
                         setPlaying(false)
                     }
+                }
+            }
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                // Duck volume by 80% smoothly
+                try { mediaPlayer?.setVolume(_volume.value * 0.2f, _volume.value * 0.2f) } catch (e: Throwable) {}
+            }
+            AudioManager.AUDIOFOCUS_GAIN -> {
+                // Restore volume
+                try { mediaPlayer?.setVolume(_volume.value, _volume.value) } catch (e: Throwable) {}
+                if (!_isPlaying.value) {
+                    scope.launch(Dispatchers.Main) { setPlaying(true) }
                 }
             }
         }
@@ -220,10 +230,29 @@ object MusicPlayerManager {
     )
 
     private var isInitialized = false
+    private var songDao: com.example.data.room.UserSongDao? = null
 
     fun initialize(context: Context) {
         appContext = context.applicationContext
         audioManager = context.applicationContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        
+        // Initialize Room Database
+        songDao = com.example.data.room.AppDatabase.getDatabase(context).userSongDao()
+        
+        // Load initial state from Room asynchronously
+        kotlinx.coroutines.GlobalScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            songDao?.getFavorites()?.collect { favs ->
+                _favorites.value = favs.map { it.songId }.toSet()
+            }
+        }
+        kotlinx.coroutines.GlobalScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            songDao?.getRecentlyPlayed()?.collect { recent ->
+                val mapped = recent.map { 
+                    Song(it.songId, it.title, it.artist, it.colorHex, it.contentUri, it.duration, it.imageUrl)
+                }
+                _recentlyPlayed.value = mapped
+            }
+        }
         
         // Register Noisy Receiver to pause when headphones are disconnected
         try {
@@ -362,10 +391,51 @@ object MusicPlayerManager {
         if (sessionId <= 0) return
         AudioVisualizerHelper.onAudioSessionChanged(appContext, sessionId)
 
-        // Always use virtualization/simulation to manipulate display states.
-        // We do not instantiate hardware-backed BassBoost and Equalizer objects
-        // to prevent AppOps permission blocks (CONTROL_AUDIO / CONTROL_AUDIO_PARTIAL)
-        // and attributionTag warnings on cloud hosted Android emulators.
+        if (!_isEffectsEnabled.value) {
+            try {
+                bassBoost?.enabled = false
+                equalizer?.enabled = false
+            } catch (e: Throwable) {}
+            return
+        }
+
+        try {
+            if (bassBoost == null) {
+                bassBoost = BassBoost(0, sessionId)
+            }
+            bassBoost?.apply {
+                enabled = true
+                val boostValue = (_bassBoostPower.value * 10).toInt().toShort() // 0-1000
+                setStrength(boostValue)
+            }
+
+            if (equalizer == null) {
+                equalizer = Equalizer(0, sessionId)
+            }
+            equalizer?.apply {
+                enabled = true
+                val bands = numberOfBands
+                if (bands > 0) {
+                    val minEQ = bandLevelRange[0]
+                    val maxEQ = bandLevelRange[1]
+                    
+                    // Simple map of our custom UI bands to the hardware equalizer
+                    // For a typical 5-band EQ: 60Hz, 230Hz, 910Hz, 3.6kHz, 14kHz
+                    
+                    for (i in 0 until bands) {
+                        val level = when (i) {
+                            0 -> ((_bassBoostPower.value / 100f) * maxEQ).toInt().toShort() // Low
+                            (bands - 1) -> ((_trebleClarityPower.value / 100f) * maxEQ).toInt().toShort() // High
+                            (bands / 2) -> ((_vocalPresencePower.value / 100f) * maxEQ).toInt().toShort() // Mids/Vocals
+                            else -> 0.toShort()
+                        }
+                        setBandLevel(i.toShort(), level)
+                    }
+                }
+            }
+        } catch (e: Throwable) {
+            Log.e("MusicPlayerManager", "AudioFX not supported on this device/emulator", e)
+        }
     }
 
     private fun releaseAudioEffects() {
@@ -668,6 +738,25 @@ object MusicPlayerManager {
         currentLogs.removeAll { it.title == song.title && it.artist == song.artist }
         currentLogs.add(0, song)
         _recentlyPlayed.value = currentLogs.take(10) // Limit to 10 entries
+
+        // Save to Room DB
+        kotlinx.coroutines.GlobalScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            val existing = songDao?.getSongData(song.id)
+            val isFav = existing?.isFavorite ?: _favorites.value.contains(song.id)
+            songDao?.insertOrUpdate(
+                com.example.data.room.UserSongData(
+                    songId = song.id,
+                    title = song.title,
+                    artist = song.artist,
+                    colorHex = song.colorHex,
+                    contentUri = song.contentUri,
+                    duration = song.duration,
+                    imageUrl = song.imageUrl,
+                    isFavorite = isFav,
+                    lastPlayedTimestamp = System.currentTimeMillis()
+                )
+            )
+        }
     }
 
     private fun playSongWithUrl(
@@ -967,12 +1056,39 @@ object MusicPlayerManager {
 
     fun toggleFavorite(songId: Int) {
         val currentFavorites = _favorites.value.toMutableSet()
+        val isFav = !currentFavorites.contains(songId)
         if (currentFavorites.contains(songId)) {
             currentFavorites.remove(songId)
         } else {
             currentFavorites.add(songId)
         }
         _favorites.value = currentFavorites
+
+        // Update Room DB
+        val song = _songs.value.find { it.id == songId } ?: onlineDatabase.find { it.id == songId } ?: _recentlyPlayed.value.find { it.id == songId }
+        if (song != null) {
+            kotlinx.coroutines.GlobalScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                val existing = songDao?.getSongData(songId)
+                if (existing != null) {
+                    songDao?.updateFavorite(songId, isFav)
+                } else {
+                    songDao?.insertOrUpdate(
+                        com.example.data.room.UserSongData(
+                            songId = song.id,
+                            title = song.title,
+                            artist = song.artist,
+                            colorHex = song.colorHex,
+                            contentUri = song.contentUri,
+                            duration = song.duration,
+                            imageUrl = song.imageUrl,
+                            isFavorite = isFav,
+                            lastPlayedTimestamp = 0L
+                        )
+                    )
+                }
+            }
+        }
+
         triggerServiceUpdate()
     }
 

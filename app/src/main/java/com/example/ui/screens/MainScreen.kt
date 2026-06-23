@@ -34,6 +34,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.delay
+import coil.imageLoader
 import com.example.data.Song
 import com.example.data.MusicPlayerManager
 import com.example.ui.components.*
@@ -228,10 +229,43 @@ fun MainScreen(
         }
     }
 
+    var dynamicPaletteColor by remember { mutableStateOf(Color(0xFF5A95FF)) }
+
+    LaunchedEffect(activeSong) {
+        if (activeSong != null) {
+            val imgUrl = activeSong.imageUrl
+            if (!imgUrl.isNullOrEmpty()) {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    val request = coil.request.ImageRequest.Builder(context)
+                        .data(imgUrl)
+                        .allowHardware(false) // needed for Palette
+                        .build()
+                    val result = coil.Coil.imageLoader(context).execute(request)
+                    if (result is coil.request.SuccessResult) {
+                        val bitmap = (result.drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap
+                        if (bitmap != null) {
+                            androidx.palette.graphics.Palette.from(bitmap).generate { palette ->
+                                val rgb = palette?.dominantSwatch?.rgb ?: palette?.vibrantSwatch?.rgb ?: palette?.mutedSwatch?.rgb
+                                if (rgb != null) {
+                                    dynamicPaletteColor = Color(rgb)
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                try {
+                    dynamicPaletteColor = Color(android.graphics.Color.parseColor(activeSong.colorHex))
+                } catch (e: Exception) {}
+            }
+        }
+    }
+
     val playerTheme = when (currentPlayerTheme) {
         com.example.ui.theme.PlayerTheme.LIGHT -> com.example.ui.theme.LightThemeColors
         com.example.ui.theme.PlayerTheme.DARK -> com.example.ui.theme.DarkThemeColors
         com.example.ui.theme.PlayerTheme.MIDNIGHT -> com.example.ui.theme.MidnightThemeColors
+        com.example.ui.theme.PlayerTheme.DYNAMIC -> com.example.ui.theme.getDynamicTheme(dynamicPaletteColor, isDark = true)
     }
 
     androidx.compose.runtime.CompositionLocalProvider(com.example.ui.theme.LocalPlayerTheme provides playerTheme) {
@@ -263,6 +297,15 @@ fun MainScreen(
                         Color(0xFF0F001A),
                         Color(0xFF000814),
                         Color(0xFF000000)
+                    )
+                )
+            }
+            com.example.ui.theme.PlayerTheme.DYNAMIC -> {
+                Brush.verticalGradient(
+                    colors = listOf(
+                        dynamicPaletteColor.copy(alpha = 0.25f),
+                        dynamicPaletteColor.copy(alpha = 0.10f),
+                        Color(0xFF121212)
                     )
                 )
             }

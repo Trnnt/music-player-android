@@ -23,13 +23,21 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.delay
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material3.Icon
+import androidx.compose.ui.input.pointer.pointerInput
 
 @Composable
 fun VinylRecord(
     initials: String,
     isPlaying: Boolean,
     modifier: Modifier = Modifier,
-    imageUrl: String? = null
+    imageUrl: String? = null,
+    onDoubleTapHeart: () -> Unit = {},
+    onScratch: (delta: Float) -> Unit = {}
 ) {
     // Rotation animation with continuous frame ticker for instant pause
     var rotationAngle by remember { mutableStateOf(0f) }
@@ -46,6 +54,20 @@ fun VinylRecord(
             }
         }
     }
+
+    // Heart Animation State
+    var showHeart by remember { mutableStateOf(false) }
+    val heartScale by animateFloatAsState(
+        targetValue = if (showHeart) 1.5f else 0.5f,
+        animationSpec = tween(400, easing = androidx.compose.animation.core.FastOutSlowInEasing),
+        finishedListener = { if (it == 1.5f) showHeart = false },
+        label = "heartScale"
+    )
+    val heartAlpha by animateFloatAsState(
+        targetValue = if (showHeart) 0.8f else 0f,
+        animationSpec = tween(400),
+        label = "heartAlpha"
+    )
 
     // Smooth physics transition for the tonearm pivot (0.6s ease)
     val tonearmAngle by animateFloatAsState(
@@ -86,7 +108,22 @@ fun VinylRecord(
             modifier = Modifier
                 .size(230.dp)
                 .clip(CircleShape)
-                .background(Color(0xFF161616)),
+                .background(Color(0xFF161616))
+                .pointerInput(Unit) {
+                    detectTapGestures(
+                        onDoubleTap = {
+                            showHeart = true
+                            onDoubleTapHeart()
+                        }
+                    )
+                }
+                .pointerInput(Unit) {
+                    detectHorizontalDragGestures { change, dragAmount ->
+                        change.consume()
+                        rotationAngle = (rotationAngle + dragAmount * 0.5f) % 360f
+                        onScratch(dragAmount)
+                    }
+                },
             contentAlignment = Alignment.Center
         ) {
             // Rotates only the internal graphics inside the static perfect circular clipping mask
@@ -149,6 +186,21 @@ fun VinylRecord(
                         )
                     }
                 }
+            }
+
+            // Glowing Heart Overlay
+            if (showHeart || heartAlpha > 0f) {
+                Icon(
+                    imageVector = Icons.Rounded.Favorite,
+                    contentDescription = null,
+                    tint = Color.White.copy(alpha = heartAlpha),
+                    modifier = Modifier
+                        .size(100.dp)
+                        .graphicsLayer {
+                            scaleX = heartScale
+                            scaleY = heartScale
+                        }
+                )
             }
         }
 

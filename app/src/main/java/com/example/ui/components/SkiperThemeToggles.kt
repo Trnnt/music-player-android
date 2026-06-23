@@ -575,7 +575,8 @@ fun SkiperThemePlayground(
             val nextTheme = when (currentTheme) {
                 PlayerTheme.LIGHT -> PlayerTheme.DARK
                 PlayerTheme.DARK -> PlayerTheme.MIDNIGHT
-                PlayerTheme.MIDNIGHT -> PlayerTheme.LIGHT
+                PlayerTheme.MIDNIGHT -> PlayerTheme.DYNAMIC
+                PlayerTheme.DYNAMIC -> PlayerTheme.LIGHT
             }
             onThemeSelect(nextTheme)
         }

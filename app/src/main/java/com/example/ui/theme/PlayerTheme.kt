@@ -6,7 +6,8 @@ import androidx.compose.ui.graphics.Color
 enum class PlayerTheme {
     LIGHT,
     DARK,
-    MIDNIGHT
+    MIDNIGHT,
+    DYNAMIC
 }
 
 data class PlayerThemeColors(
@@ -58,3 +59,23 @@ val MidnightThemeColors = PlayerThemeColors(
 )
 
 val LocalPlayerTheme = compositionLocalOf { LightThemeColors }
+
+fun getDynamicTheme(primaryColor: Color, isDark: Boolean = true): PlayerThemeColors {
+    // Generate harmonious colors based on the extracted primary color
+    val bg = if (isDark) Color(0xFF121212) else Color(0xFFFBFBFB)
+    val surface = primaryColor.copy(alpha = if (isDark) 0.15f else 0.1f)
+    val cardBg = primaryColor.copy(alpha = if (isDark) 0.2f else 0.15f)
+    val panelBg = primaryColor.copy(alpha = if (isDark) 0.05f else 0.05f)
+    
+    return PlayerThemeColors(
+        background = bg,
+        surface = surface,
+        textPrimary = if (isDark) Color.White else Color.Black,
+        textSecondary = if (isDark) Color(0xFFAAAAAA) else Color(0xFF666666),
+        primary = primaryColor,
+        cardBg = cardBg,
+        bottomNavBg = bg,
+        panelBg = panelBg,
+        isDark = isDark
+    )
+}

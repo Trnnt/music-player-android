@@ -29,6 +29,8 @@ fun PlayerControls(
     onPrevClick: () -> Unit,
     onPlayPauseClick: () -> Unit,
     onNextClick: () -> Unit,
+    onRewind: () -> Unit = {},
+    onFastForward: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val themeColors = LocalPlayerTheme.current
@@ -40,6 +42,17 @@ fun PlayerControls(
         // PREVIOUS BUTTON
         val prevInteractionSource = remember { MutableInteractionSource() }
         val isPrevPressed by prevInteractionSource.collectIsPressedAsState()
+        
+        androidx.compose.runtime.LaunchedEffect(isPrevPressed) {
+            if (isPrevPressed) {
+                kotlinx.coroutines.delay(500) // wait for long press
+                while (isPrevPressed) {
+                    onRewind()
+                    kotlinx.coroutines.delay(100)
+                }
+            }
+        }
+        
         Box(
             modifier = Modifier
                 .size(height = 54.dp, width = 84.dp)
@@ -98,6 +111,17 @@ fun PlayerControls(
         // NEXT BUTTON
         val nextInteractionSource = remember { MutableInteractionSource() }
         val isNextPressed by nextInteractionSource.collectIsPressedAsState()
+
+        androidx.compose.runtime.LaunchedEffect(isNextPressed) {
+            if (isNextPressed) {
+                kotlinx.coroutines.delay(500) // wait for long press
+                while (isNextPressed) {
+                    onFastForward()
+                    kotlinx.coroutines.delay(100)
+                }
+            }
+        }
+
         Box(
             modifier = Modifier
                 .size(height = 54.dp, width = 84.dp)

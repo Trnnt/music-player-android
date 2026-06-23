@@ -10,10 +10,18 @@ import android.content.Intent
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
+import android.os.Bundle
+import android.support.v4.media.MediaBrowserCompat
+import android.support.v4.media.session.MediaSessionCompat
+import android.support.v4.media.session.PlaybackStateCompat
+import android.support.v4.media.MediaMetadataCompat
+import androidx.media.MediaBrowserServiceCompat
 import com.example.MainActivity
 import com.example.data.MusicPlayerManager
 
-class MusicService : Service() {
+class MusicService : MediaBrowserServiceCompat() {
+
+    private lateinit var mediaSession: MediaSessionCompat
 
     private var lastSongId: Int? = null
 
@@ -38,6 +46,35 @@ class MusicService : Service() {
         createNotificationChannel()
         // Safeguard MusicPlayerManager initialization from background thread
         MusicPlayerManager.initialize(applicationContext)
+
+        // Initialize MediaSession for Android Auto & Wear OS
+        mediaSession = MediaSessionCompat(this, "MusicService").apply {
+            setFlags(MediaSessionCompat.FLAG_HANDLES_MEDIA_BUTTONS or MediaSessionCompat.FLAG_HANDLES_TRANSPORT_CONTROLS)
+            setPlaybackState(
+                PlaybackStateCompat.Builder()
+                    .setActions(PlaybackStateCompat.ACTION_PLAY or PlaybackStateCompat.ACTION_PLAY_PAUSE)
+                    .build()
+            )
+            setCallback(object : MediaSessionCompat.Callback() {
+                override fun onPlay() { MusicPlayerManager.togglePlay() }
+                override fun onPause() { MusicPlayerManager.togglePlay() }
+                override fun onSkipToNext() { MusicPlayerManager.playNextSong() }
+                override fun onSkipToPrevious() { MusicPlayerManager.playPrevSong() }
+                override fun onStop() { MusicPlayerManager.closePlayer() }
+                override fun onPlayFromMediaId(mediaId: String?, extras: Bundle?) {
+                    super.onPlayFromMediaId(mediaId, extras)
+                    if (mediaId != null && mediaId.startsWith("song_")) {
+                        val id = mediaId.removePrefix("song_").toIntOrNull()
+                        val songToPlay = MusicPlayerManager.songs.value.find { it.id == id }
+                        if (songToPlay != null) {
+                            MusicPlayerManager.playSong(songToPlay)
+                        }
+                    }
+                }
+            })
+            isActive = true
+        }
+        sessionToken = mediaSession.sessionToken
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -91,8 +128,35 @@ class MusicService : Service() {
         return START_NOT_STICKY
     }
 
-    override fun onBind(intent: Intent?): IBinder? {
-        return null
+    override fun onDestroy() {
+        mediaSession.isActive = false
+        mediaSession.release()
+        super.onDestroy()
+    }
+
+    override fun onGetRoot(clientPackageName: String, clientUid: Int, rootHints: Bundle?): BrowserRoot {
+        return BrowserRoot("root", null)
+    }
+
+    override fun onLoadChildren(parentId: String, result: Result<MutableList<MediaBrowserCompat.MediaItem>>) {
+        if (parentId == "root") {
+            val list = mutableListOf<MediaBrowserCompat.MediaItem>()
+            val localSongs = MusicPlayerManager.songs.value
+            if (localSongs.isNotEmpty()) {
+                localSongs.forEach { song ->
+                    val desc = android.support.v4.media.MediaDescriptionCompat.Builder()
+                        .setMediaId("song_${song.id}")
+                        .setTitle(song.title)
+                        .setSubtitle(song.artist)
+                        .setDescription("Offline Music")
+                        .build()
+                    list.add(MediaBrowserCompat.MediaItem(desc, MediaBrowserCompat.MediaItem.FLAG_PLAYABLE))
+                }
+            }
+            result.sendResult(list)
+        } else {
+            result.sendResult(mutableListOf())
+        }
     }
 
     private fun createSongIconBitmap(title: String, colorHex: String): android.graphics.Bitmap {
@@ -188,11 +252,32 @@ class MusicService : Service() {
             .addAction(com.example.R.drawable.ic_close_crisp, "Dismiss", pendingCloseIntent)
             .setStyle(androidx.media.app.NotificationCompat.MediaStyle()
                 .setShowActionsInCompactView(0, 1, 2)
+                .setMediaSession(mediaSession.sessionToken)
             )
+
+        // Sync playback state with MediaSession
+        val stateBuilder = PlaybackStateCompat.Builder()
+            .setActions(PlaybackStateCompat.ACTION_PLAY or PlaybackStateCompat.ACTION_PAUSE or PlaybackStateCompat.ACTION_SKIP_TO_NEXT or PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS)
+            .setState(
+                if (isPlaying) PlaybackStateCompat.STATE_PLAYING else PlaybackStateCompat.STATE_PAUSED,
+                PlaybackStateCompat.PLAYBACK_POSITION_UNKNOWN,
+                1.0f
+            )
+        mediaSession.setPlaybackState(stateBuilder.build())
 
         if (activeSong != null) {
             val bitmap = createSongIconBitmap(activeSong.title, activeSong.colorHex)
             builder.setLargeIcon(bitmap)
+            
+            // Update MediaSession metadata
+            val metadataBuilder = MediaMetadataCompat.Builder()
+                .putString(MediaMetadataCompat.METADATA_KEY_TITLE, activeSong.title)
+                .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, activeSong.artist)
+                .putString(MediaMetadataCompat.METADATA_KEY_ALBUM, "Acoustify Stream")
+                .putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, bitmap)
+                .putLong(MediaMetadataCompat.METADATA_KEY_DURATION, activeSong.duration * 1000L)
+            mediaSession.setMetadata(metadataBuilder.build())
+
             try {
                 val colorInt = android.graphics.Color.parseColor(activeSong.colorHex)
                 builder.setColor(colorInt)

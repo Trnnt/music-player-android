@@ -15,6 +15,10 @@ import android.media.MediaScannerConnection
 import com.example.BuildConfig
 import com.example.data.Song
 import com.example.data.MusicPlayerManager
+import com.example.service.AirGesture
+import com.example.service.AirGestureManager
+import com.example.service.MotionGesture
+import com.example.service.MotionGestureManager
 import com.example.service.GeminiMoodService
 import com.example.service.MoodRecommendation
 import com.example.service.OnlineMusicService
@@ -154,6 +158,9 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
     val isOnlineSearching = _isOnlineSearching.asStateFlow()
 
     private var searchJob: Job? = null
+    
+    private val airGestureManager: AirGestureManager
+    private val motionGestureManager: MotionGestureManager
 
     init {
         // Initialize Music Player Manager with Context
@@ -170,6 +177,46 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
         
         checkAndLoadSongs(application)
         fetchGeminiMoodSuggestions()
+        
+        // Initialize Gesture Managers
+        airGestureManager = AirGestureManager(application)
+        motionGestureManager = MotionGestureManager(application)
+        
+        airGestureManager.startListening()
+        motionGestureManager.startListening()
+        
+        viewModelScope.launch {
+            airGestureManager.onGestureDetected.collect { gesture ->
+                when (gesture) {
+                    AirGesture.SINGLE_WAVE -> playNextSong()
+                    AirGesture.DOUBLE_WAVE -> playPrevSong()
+                    AirGesture.HOVER_PAUSE -> togglePlay()
+                    AirGesture.COVER_MUTE -> {
+                        // Toggle mute by setting volume to 0 or restoring
+                        if (volume.value > 0f) {
+                            sharedPrefs.edit().putFloat("last_vol", volume.value).apply()
+                            setVolume(0f)
+                        } else {
+                            val last = sharedPrefs.getFloat("last_vol", 0.5f)
+                            setVolume(last)
+                        }
+                    }
+                }
+            }
+        }
+
+        viewModelScope.launch {
+            motionGestureManager.onMotionDetected.collect { gesture ->
+                when (gesture) {
+                    MotionGesture.SHAKE_SHUFFLE -> triggerIntelligentShuffle()
+                    MotionGesture.FLIP_PAUSE -> {
+                        if (isPlaying.value) {
+                            togglePlay()
+                        }
+                    }
+                }
+            }
+        }
 
         // Observe search query to fetch matching streams from online music API
         viewModelScope.launch {
@@ -269,7 +316,13 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
                         id
                     ).toString()
                     
-                    val artworkUri = if (albumId != -1L) {
+                    val cleanTitle = title.replace("[\\\\/:*?\"<>|]".toRegex(), "_")
+                    val cleanArtist = artist.replace("[\\\\/:*?\"<>|]".toRegex(), "_")
+                    val localCoverFile = java.io.File(context.filesDir, "${cleanTitle}_${cleanArtist}.jpg")
+                    
+                    val artworkUri = if (localCoverFile.exists()) {
+                        "file://" + localCoverFile.absolutePath
+                    } else if (albumId != -1L) {
                         ContentUris.withAppendedId(
                             Uri.parse("content://media/external/audio/albumart"),
                             albumId
@@ -356,6 +409,25 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
 
                         val success = saveSongToMediaStore(context, inputStream, filename, song.title, song.artist)
                         if (success) {
+                            // Download cover art if available
+                            if (!song.imageUrl.isNullOrEmpty() && song.imageUrl.startsWith("http")) {
+                                try {
+                                    val imgRequest = Request.Builder().url(song.imageUrl).build()
+                                    client.newCall(imgRequest).execute().use { imgResponse ->
+                                        if (imgResponse.isSuccessful) {
+                                            imgResponse.body?.byteStream()?.use { imgStream ->
+                                                val imgFile = java.io.File(context.filesDir, "${cleanTitle}_${cleanArtist}.jpg")
+                                                java.io.FileOutputStream(imgFile).use { out ->
+                                                    imgStream.copyTo(out)
+                                                }
+                                            }
+                                        }
+                                    }
+                                } catch (e: Exception) {
+                                    Log.e("MusicPlayerVM", "Failed to download cover art", e)
+                                }
+                            }
+
                             _downloadStates.value = _downloadStates.value + (song.id to "Downloaded")
                             withContext(Dispatchers.Main) {
                                 try {
@@ -728,5 +800,11 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
 
     fun selectMoodFilter(recommendation: MoodRecommendation?) {
         _selectedMoodFilter.value = recommendation
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        airGestureManager.stopListening()
+        motionGestureManager.stopListening()
     }
 }
