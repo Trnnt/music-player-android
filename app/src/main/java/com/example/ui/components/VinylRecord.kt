@@ -28,14 +28,13 @@ fun VinylRecord(
     initials: String,
     isPlaying: Boolean,
     modifier: Modifier = Modifier,
-    imageUrl: String? = null,
-    isOnline: Boolean = false
+    imageUrl: String? = null
 ) {
     // Rotation animation with continuous frame ticker for instant pause
     var rotationAngle by remember { mutableStateOf(0f) }
 
-    LaunchedEffect(isPlaying, isOnline) {
-        if (isPlaying && isOnline) {
+    LaunchedEffect(isPlaying) {
+        if (isPlaying) {
             var lastTime = withFrameMillis { it }
             while (isActive) {
                 withFrameMillis { time ->
@@ -49,7 +48,7 @@ fun VinylRecord(
 
     // Smooth physics transition for the tonearm pivot (0.6s ease)
     val tonearmAngle by animateFloatAsState(
-        targetValue = if (isPlaying && isOnline) -5f else -30f,
+        targetValue = if (isPlaying) -5f else -30f,
         animationSpec = tween(600),
         label = "tonearm"
     )
@@ -75,7 +74,7 @@ fun VinylRecord(
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
-                        rotationZ = if (isOnline) rotationAngle else 0f
+                        rotationZ = rotationAngle
                     },
                 contentAlignment = Alignment.Center
             ) {
@@ -88,31 +87,29 @@ fun VinylRecord(
                         contentScale = androidx.compose.ui.layout.ContentScale.Crop
                     )
                     
-                    // Overlay subtle vinyl grooves and sheen if online
-                    if (isOnline) {
-                        Canvas(modifier = Modifier.fillMaxSize()) {
-                            val circleColor = Color.Black.copy(alpha = 0.08f)
-                            val totalGrooves = 12
-                            val step = size.width * 0.5f / totalGrooves
-                            for (i in 1..totalGrooves) {
-                                drawCircle(
-                                    color = circleColor,
-                                    radius = i * step,
-                                    style = Stroke(width = 0.5.dp.toPx())
-                                )
-                            }
-
-                            val sweepBrush = Brush.sweepGradient(
-                                listOf(
-                                    Color.White.copy(alpha = 0.0f),
-                                    Color.White.copy(alpha = 0.12f),
-                                    Color.White.copy(alpha = 0.0f),
-                                    Color.White.copy(alpha = 0.12f),
-                                    Color.White.copy(alpha = 0.0f)
-                                )
+                    // Overlay subtle vinyl grooves and sheen
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val circleColor = Color.Black.copy(alpha = 0.08f)
+                        val totalGrooves = 12
+                        val step = size.width * 0.5f / totalGrooves
+                        for (i in 1..totalGrooves) {
+                            drawCircle(
+                                color = circleColor,
+                                radius = i * step,
+                                style = Stroke(width = 0.5.dp.toPx())
                             )
-                            drawCircle(brush = sweepBrush)
                         }
+
+                        val sweepBrush = Brush.sweepGradient(
+                            listOf(
+                                Color.White.copy(alpha = 0.0f),
+                                Color.White.copy(alpha = 0.12f),
+                                Color.White.copy(alpha = 0.0f),
+                                Color.White.copy(alpha = 0.12f),
+                                Color.White.copy(alpha = 0.0f)
+                            )
+                        )
+                        drawCircle(brush = sweepBrush)
                     }
                 } else {
                     // Fallback to vinyl disc layout if no cover art is found

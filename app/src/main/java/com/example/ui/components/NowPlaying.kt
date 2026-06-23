@@ -175,14 +175,12 @@ fun NowPlaying(
                 )
                 .background(Color.White, RoundedCornerShape(28.dp))
         ) {
-            val isOnline = activeSong.contentUri?.startsWith("jiosaavn://") == true || activeSong.contentUri?.startsWith("http") == true
             // Nested vinyl disc with arm
             VinylRecord(
                 initials = activeSong.initials,
                 isPlaying = isPlaying,
                 modifier = Modifier.align(Alignment.Center),
-                imageUrl = activeSong.imageUrl,
-                isOnline = isOnline
+                imageUrl = activeSong.imageUrl
             )
         }
 
