@@ -22,6 +22,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.delay
+import androidx.compose.ui.tooling.preview.Preview
 
 @Composable
 fun VinylRecord(
@@ -61,12 +62,31 @@ fun VinylRecord(
             .padding(16.dp),
         contentAlignment = Alignment.Center
     ) {
-        // DISK (Outer wrapper: static, clipped to perfect circle to avoid aliasing / octagonal artifacts)
+        // Stacked Vinyl Records for 3D depth effect
+        // Disk 1 (Bottom/Leftmost)
+        Box(
+            modifier = Modifier
+                .size(230.dp)
+                .offset(x = (-30).dp)
+                .clip(CircleShape)
+                .background(Color(0xFF0A0A0A))
+        )
+        
+        // Disk 2 (Middle)
+        Box(
+            modifier = Modifier
+                .size(230.dp)
+                .offset(x = (-15).dp)
+                .clip(CircleShape)
+                .background(Color(0xFF121212))
+        )
+
+        // Main DISK (Top)
         Box(
             modifier = Modifier
                 .size(230.dp)
                 .clip(CircleShape)
-                .background(Color(0xFFEFEFEF)),
+                .background(Color(0xFF161616)),
             contentAlignment = Alignment.Center
         ) {
             // Rotates only the internal graphics inside the static perfect circular clipping mask
@@ -78,87 +98,55 @@ fun VinylRecord(
                     },
                 contentAlignment = Alignment.Center
             ) {
-                if (!imageUrl.isNullOrEmpty()) {
-                    // Display the full cover image filling the circle
-                    coil.compose.AsyncImage(
-                        model = imageUrl,
-                        contentDescription = "Cover Art",
-                        modifier = Modifier.fillMaxSize(),
-                        contentScale = androidx.compose.ui.layout.ContentScale.Crop
-                    )
-                    
-                    // Overlay subtle vinyl grooves and sheen
-                    Canvas(modifier = Modifier.fillMaxSize()) {
-                        val circleColor = Color.Black.copy(alpha = 0.08f)
-                        val totalGrooves = 12
-                        val step = size.width * 0.5f / totalGrooves
-                        for (i in 1..totalGrooves) {
-                            drawCircle(
-                                color = circleColor,
-                                radius = i * step,
-                                style = Stroke(width = 0.5.dp.toPx())
-                            )
-                        }
-
-                        val sweepBrush = Brush.sweepGradient(
-                            listOf(
-                                Color.White.copy(alpha = 0.0f),
-                                Color.White.copy(alpha = 0.12f),
-                                Color.White.copy(alpha = 0.0f),
-                                Color.White.copy(alpha = 0.12f),
-                                Color.White.copy(alpha = 0.0f)
-                            )
+                // Drawing Concentric Vinyl Grooves
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val circleColor = Color(0xFF2C2C2C)
+                    val totalGrooves = 18
+                    val step = size.width * 0.5f / totalGrooves
+                    for (i in 1..totalGrooves) {
+                        drawCircle(
+                            color = circleColor,
+                            radius = i * step,
+                            style = Stroke(width = 0.5.dp.toPx())
                         )
-                        drawCircle(brush = sweepBrush)
                     }
-                } else {
-                    // Fallback to vinyl disc layout if no cover art is found
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(Color(0xFF161616)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Canvas(modifier = Modifier.fillMaxSize()) {
-                            val circleColor = Color(0xFF2C2C2C)
-                            val totalGrooves = 18
-                            val step = size.width * 0.5f / totalGrooves
-                            for (i in 1..totalGrooves) {
-                                drawCircle(
-                                    color = circleColor,
-                                    radius = i * step,
-                                    style = Stroke(width = 0.5.dp.toPx())
-                                )
-                            }
 
-                            val sweepBrush = Brush.sweepGradient(
-                                listOf(
-                                    Color.White.copy(alpha = 0.0f),
-                                    Color.White.copy(alpha = 0.08f),
-                                    Color.White.copy(alpha = 0.0f),
-                                    Color.White.copy(alpha = 0.08f),
-                                    Color.White.copy(alpha = 0.0f)
-                                )
-                            )
-                            drawCircle(brush = sweepBrush)
-                        }
+                    // Gradient Sheen Highlights
+                    val sweepBrush = Brush.sweepGradient(
+                        listOf(
+                            Color.White.copy(alpha = 0.0f),
+                            Color.White.copy(alpha = 0.08f),
+                            Color.White.copy(alpha = 0.0f),
+                            Color.White.copy(alpha = 0.08f),
+                            Color.White.copy(alpha = 0.0f)
+                        )
+                    )
+                    drawCircle(brush = sweepBrush)
+                }
 
-                        // Center label
-                        Box(
-                            modifier = Modifier
-                                .size(72.dp)
-                                .clip(CircleShape)
-                                .background(Color.White),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = initials,
-                                color = Color(0xFF1A1A1A),
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.Bold,
-                                fontFamily = FontFamily.SansSerif
-                            )
-                        }
+                // CENTER ALBUM COVER LABEL (center of vinyl)
+                Box(
+                    modifier = Modifier
+                        .size(72.dp)
+                        .clip(CircleShape)
+                        .background(Color.White),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (!imageUrl.isNullOrEmpty()) {
+                        coil.compose.AsyncImage(
+                            model = imageUrl,
+                            contentDescription = "Cover Art",
+                            modifier = Modifier.fillMaxSize(),
+                            contentScale = androidx.compose.ui.layout.ContentScale.Crop
+                        )
+                    } else {
+                        Text(
+                            text = initials,
+                            color = Color(0xFF1A1A1A),
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = FontFamily.SansSerif
+                        )
                     }
                 }
             }
@@ -203,5 +191,16 @@ fun VinylRecord(
                     .background(Color(0xFFB8B8B0))
             )
         }
+    }
+}
+
+@Preview(showBackground = true)
+@Composable
+fun VinylRecordPreview() {
+    Box(modifier = Modifier.padding(16.dp)) {
+        VinylRecord(
+            initials = "AB",
+            isPlaying = true
+        )
     }
 }
