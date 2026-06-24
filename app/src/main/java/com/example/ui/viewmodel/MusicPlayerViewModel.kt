@@ -17,8 +17,6 @@ import com.example.data.Song
 import com.example.data.MusicPlayerManager
 import com.example.service.AirGesture
 import com.example.service.AirGestureManager
-import com.example.service.MotionGesture
-import com.example.service.MotionGestureManager
 import com.example.service.GeminiMoodService
 import com.example.service.MoodRecommendation
 import com.example.service.OnlineMusicService
@@ -160,7 +158,6 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
     private var searchJob: Job? = null
     
     private val airGestureManager: AirGestureManager
-    private val motionGestureManager: MotionGestureManager
 
     init {
         // Initialize Music Player Manager with Context
@@ -180,10 +177,8 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
         
         // Initialize Gesture Managers
         airGestureManager = AirGestureManager(application)
-        motionGestureManager = MotionGestureManager(application)
         
         airGestureManager.startListening()
-        motionGestureManager.startListening()
         
         viewModelScope.launch {
             airGestureManager.onGestureDetected.collect { gesture ->
@@ -205,18 +200,6 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
             }
         }
 
-        viewModelScope.launch {
-            motionGestureManager.onMotionDetected.collect { gesture ->
-                when (gesture) {
-                    MotionGesture.SHAKE_SHUFFLE -> triggerIntelligentShuffle()
-                    MotionGesture.FLIP_PAUSE -> {
-                        if (isPlaying.value) {
-                            togglePlay()
-                        }
-                    }
-                }
-            }
-        }
 
         // Observe search query to fetch matching streams from online music API
         viewModelScope.launch {
@@ -805,6 +788,5 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
     override fun onCleared() {
         super.onCleared()
         airGestureManager.stopListening()
-        motionGestureManager.stopListening()
     }
 }

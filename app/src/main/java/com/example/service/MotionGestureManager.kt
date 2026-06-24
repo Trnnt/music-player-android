@@ -59,11 +59,12 @@ class MotionGestureManager(context: Context) : SensorEventListener {
             }
 
             // 2. Flip Detection
-            // If z is close to -9.8, the phone is face down.
-            if (z < -8.5f && !isFlipped) {
+            // If z is close to -9.8 and x, y are near 0, the phone is face down on a flat surface.
+            val isFlat = kotlin.math.abs(x) < 2.5f && kotlin.math.abs(y) < 2.5f
+            if (z < -8.5f && isFlat && !isFlipped) {
                 isFlipped = true
                 _onMotionDetected.tryEmit(MotionGesture.FLIP_PAUSE)
-            } else if (z > 0f) {
+            } else if (z > 0f || !isFlat) {
                 isFlipped = false
             }
         }

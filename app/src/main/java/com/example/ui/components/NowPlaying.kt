@@ -256,6 +256,40 @@ fun NowPlaying(
                     }
                 }
             }
+            
+            val currentVolume by rememberUpdatedState(volume)
+            val currentOnVolumeChange by rememberUpdatedState(onVolumeChange)
+
+            // INVISIBLE volume gesture drag pad on the right (hidden, looks normal)
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .width(60.dp)
+                    .fillMaxHeight()
+                    .pointerInput(Unit) {
+                        detectDragGestures(
+                            onDragStart = {
+                                dragVolumeAccumY = 0f
+                                isDraggingVolume = true
+                            },
+                            onDragEnd = {
+                                isDraggingVolume = false
+                            },
+                            onDragCancel = {
+                                isDraggingVolume = false
+                            },
+                            onDrag = { change, dragAmount ->
+                                change.consume()
+                                dragVolumeAccumY += dragAmount.y
+                                val sensitivity = 300f
+                                val deltaVal = -dragAmount.y / sensitivity
+                                val targetVol = (currentVolume + deltaVal).coerceIn(0f, 1f)
+                                currentOnVolumeChange(targetVol)
+                            }
+                        )
+                    }
+                    .background(Color.Transparent)
+            )
         }
 
         // METADATA SONG INFO
@@ -431,8 +465,7 @@ fun NowPlaying(
             currentTime
         }
 
-        val currentVolume by rememberUpdatedState(volume)
-        val currentOnVolumeChange by rememberUpdatedState(onVolumeChange)
+
 
         Box(
             modifier = Modifier
@@ -483,37 +516,7 @@ fun NowPlaying(
                 )
             }
 
-            // INVISIBLE volume gesture drag pad on the right (hidden, looks normal)
-            Box(
-                modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .padding(end = 4.dp)
-                    .size(width = 80.dp, height = 70.dp)
-                    .pointerInput(Unit) {
-                        detectDragGestures(
-                            onDragStart = {
-                                dragVolumeAccumY = 0f
-                                isDraggingVolume = true
-                            },
-                            onDragEnd = {
-                                isDraggingVolume = false
-                            },
-                            onDragCancel = {
-                                isDraggingVolume = false
-                            },
-                            onDrag = { change, dragAmount ->
-                                change.consume()
-                                dragVolumeAccumY += dragAmount.y
-                                // Drag up is negative y, dragging down is positive y
-                                val sensitivity = 300f // scroll distance to cover total volume range
-                                val deltaVal = -dragAmount.y / sensitivity
-                                val targetVol = (currentVolume + deltaVal).coerceIn(0f, 1f)
-                                currentOnVolumeChange(targetVol)
-                            }
-                        )
-                    }
-                    .background(Color.Transparent)
-            )
+
         }
 
         // Volume slider is hidden to optimize screen space and reduce layout noise.

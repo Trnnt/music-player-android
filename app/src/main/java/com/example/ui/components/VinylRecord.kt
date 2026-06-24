@@ -84,24 +84,7 @@ fun VinylRecord(
             .padding(16.dp),
         contentAlignment = Alignment.Center
     ) {
-        // Stacked Vinyl Records for 3D depth effect
-        // Disk 1 (Bottom/Leftmost)
-        Box(
-            modifier = Modifier
-                .size(230.dp)
-                .offset(x = (-30).dp)
-                .clip(CircleShape)
-                .background(Color(0xFF0A0A0A))
-        )
-        
-        // Disk 2 (Middle)
-        Box(
-            modifier = Modifier
-                .size(230.dp)
-                .offset(x = (-15).dp)
-                .clip(CircleShape)
-                .background(Color(0xFF121212))
-        )
+        // Stacked Vinyl Records for 3D depth effect removed to maintain a perfect circle.
 
         // Main DISK (Top)
         Box(
