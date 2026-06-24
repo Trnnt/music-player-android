@@ -257,39 +257,6 @@ fun NowPlaying(
                 }
             }
             
-            val currentVolume by rememberUpdatedState(volume)
-            val currentOnVolumeChange by rememberUpdatedState(onVolumeChange)
-
-            // INVISIBLE volume gesture drag pad on the right (hidden, looks normal)
-            Box(
-                modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .width(60.dp)
-                    .fillMaxHeight()
-                    .pointerInput(Unit) {
-                        detectDragGestures(
-                            onDragStart = {
-                                dragVolumeAccumY = 0f
-                                isDraggingVolume = true
-                            },
-                            onDragEnd = {
-                                isDraggingVolume = false
-                            },
-                            onDragCancel = {
-                                isDraggingVolume = false
-                            },
-                            onDrag = { change, dragAmount ->
-                                change.consume()
-                                dragVolumeAccumY += dragAmount.y
-                                val sensitivity = 300f
-                                val deltaVal = -dragAmount.y / sensitivity
-                                val targetVol = (currentVolume + deltaVal).coerceIn(0f, 1f)
-                                currentOnVolumeChange(targetVol)
-                            }
-                        )
-                    }
-                    .background(Color.Transparent)
-            )
         }
 
         // METADATA SONG INFO
@@ -544,6 +511,40 @@ fun NowPlaying(
             modifier = Modifier.padding(top = 28.dp, bottom = 24.dp)
         )
     }
+
+    val currentVolume by rememberUpdatedState(volume)
+    val currentOnVolumeChange by rememberUpdatedState(onVolumeChange)
+
+    // INVISIBLE volume gesture drag pad on the absolute right edge of the screen
+    Box(
+        modifier = Modifier
+            .align(Alignment.CenterEnd)
+            .width(100.dp)
+            .fillMaxHeight()
+            .pointerInput(Unit) {
+                detectDragGestures(
+                    onDragStart = {
+                        dragVolumeAccumY = 0f
+                        isDraggingVolume = true
+                    },
+                    onDragEnd = {
+                        isDraggingVolume = false
+                    },
+                    onDragCancel = {
+                        isDraggingVolume = false
+                    },
+                    onDrag = { change, dragAmount ->
+                        change.consume()
+                        dragVolumeAccumY += dragAmount.y
+                        val sensitivity = 300f
+                        val deltaVal = -dragAmount.y / sensitivity
+                        val targetVol = (currentVolume + deltaVal).coerceIn(0f, 1f)
+                        currentOnVolumeChange(targetVol)
+                    }
+                )
+            }
+            .background(Color.Transparent)
+    )
 
     // High fidelity transient volume indicator HUD (transient overlay)
     if (isDraggingVolume) {

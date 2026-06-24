@@ -303,15 +303,33 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
                     val cleanArtist = artist.replace("[\\\\/:*?\"<>|]".toRegex(), "_")
                     val localCoverFile = java.io.File(context.filesDir, "${cleanTitle}_${cleanArtist}.jpg")
                     
-                    val artworkUri = if (localCoverFile.exists()) {
+                    var artworkUri = if (localCoverFile.exists()) {
                         "file://" + localCoverFile.absolutePath
-                    } else if (albumId != -1L) {
-                        ContentUris.withAppendedId(
+                    } else null
+                    
+                    if (artworkUri == null) {
+                        try {
+                            val retriever = android.media.MediaMetadataRetriever()
+                            retriever.setDataSource(context, Uri.parse(contentUri))
+                            val artBytes = retriever.embeddedPicture
+                            retriever.release()
+                            if (artBytes != null) {
+                                val imgFile = java.io.File(context.filesDir, "${cleanTitle}_${cleanArtist}_embedded.jpg")
+                                java.io.FileOutputStream(imgFile).use { out ->
+                                    out.write(artBytes)
+                                }
+                                artworkUri = "file://" + imgFile.absolutePath
+                            }
+                        } catch (e: Exception) {
+                            Log.e("MusicPlayerVM", "Failed to extract embedded art for $title", e)
+                        }
+                    }
+                    
+                    if (artworkUri == null && albumId != -1L) {
+                        artworkUri = ContentUris.withAppendedId(
                             Uri.parse("content://media/external/audio/albumart"),
                             albumId
                         ).toString()
-                    } else {
-                        null
                     }
                     
                     val durationMs = if (durationColumn != -1) c.getLong(durationColumn) else 169000L
@@ -385,31 +403,63 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
                         throw Exception("HTTP error code: ${response.code}")
                     }
                     val body = response.body ?: throw Exception("Response body is empty.")
+                    
+                    val cleanTitle = song.title.replace("[\\\\/:*?\"<>|]".toRegex(), "_")
+                    val cleanArtist = song.artist.replace("[\\\\/:*?\"<>|]".toRegex(), "_")
+                    val filename = "$cleanTitle - $cleanArtist.mp3"
+                    
+                    val tempAudioFile = java.io.File(context.cacheDir, "temp_$filename")
                     body.byteStream().use { inputStream ->
-                        val cleanTitle = song.title.replace("[\\\\/:*?\"<>|]".toRegex(), "_")
-                        val cleanArtist = song.artist.replace("[\\\\/:*?\"<>|]".toRegex(), "_")
-                        val filename = "$cleanTitle - $cleanArtist.mp3"
-
-                        val success = saveSongToMediaStore(context, inputStream, filename, song.title, song.artist)
-                        if (success) {
-                            // Download cover art if available
-                            if (!song.imageUrl.isNullOrEmpty() && song.imageUrl.startsWith("http")) {
-                                try {
-                                    val imgRequest = Request.Builder().url(song.imageUrl).build()
-                                    client.newCall(imgRequest).execute().use { imgResponse ->
-                                        if (imgResponse.isSuccessful) {
-                                            imgResponse.body?.byteStream()?.use { imgStream ->
-                                                val imgFile = java.io.File(context.filesDir, "${cleanTitle}_${cleanArtist}.jpg")
-                                                java.io.FileOutputStream(imgFile).use { out ->
-                                                    imgStream.copyTo(out)
-                                                }
-                                            }
-                                        }
+                        java.io.FileOutputStream(tempAudioFile).use { outputStream ->
+                            inputStream.copyTo(outputStream)
+                        }
+                    }
+                    
+                    var coverBytes: ByteArray? = null
+                    if (!song.imageUrl.isNullOrEmpty() && song.imageUrl.startsWith("http")) {
+                        try {
+                            val imgRequest = Request.Builder().url(song.imageUrl).build()
+                            client.newCall(imgRequest).execute().use { imgResponse ->
+                                if (imgResponse.isSuccessful) {
+                                    coverBytes = imgResponse.body?.bytes()
+                                    // Also save to filesDir as backup
+                                    if (coverBytes != null) {
+                                        val imgFile = java.io.File(context.filesDir, "${cleanTitle}_${cleanArtist}.jpg")
+                                        java.io.FileOutputStream(imgFile).use { out -> out.write(coverBytes!!) }
                                     }
-                                } catch (e: Exception) {
-                                    Log.e("MusicPlayerVM", "Failed to download cover art", e)
                                 }
                             }
+                        } catch (e: Exception) {
+                            Log.e("MusicPlayerVM", "Failed to download cover art", e)
+                        }
+                    }
+                    
+                    val taggedTempFile = java.io.File(context.cacheDir, "tagged_$filename")
+                    try {
+                        val mp3file = com.mpatric.mp3agic.Mp3File(tempAudioFile.absolutePath)
+                        val id3v2Tag = if (mp3file.hasId3v2Tag()) mp3file.id3v2Tag else com.mpatric.mp3agic.ID3v24Tag()
+                        id3v2Tag.title = song.title
+                        id3v2Tag.artist = song.artist
+                        if (coverBytes != null) {
+                            id3v2Tag.setAlbumImage(coverBytes, "image/jpeg")
+                        }
+                        mp3file.id3v2Tag = id3v2Tag
+                        mp3file.save(taggedTempFile.absolutePath)
+                    } catch (e: Exception) {
+                        Log.e("MusicPlayerVM", "Failed to tag MP3", e)
+                        // fallback to untagged if tagging fails
+                        tempAudioFile.copyTo(taggedTempFile, overwrite = true)
+                    }
+                    
+                    val finalInputStream = java.io.FileInputStream(taggedTempFile)
+                    val success = saveSongToMediaStore(context, finalInputStream, filename, song.title, song.artist)
+                    finalInputStream.close()
+                    
+                    // cleanup
+                    tempAudioFile.delete()
+                    taggedTempFile.delete()
+
+                    if (success) {
 
                             _downloadStates.value = _downloadStates.value + (song.id to "Downloaded")
                             withContext(Dispatchers.Main) {
