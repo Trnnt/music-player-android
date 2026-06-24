@@ -471,7 +471,6 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
                         } else {
                             throw Exception("Failed to write track file to MediaStore.")
                         }
-                    }
                 }
             } catch (e: Exception) {
                 Log.e("MusicPlayerVM", "Failed to download song: ${e.message}", e)
