@@ -63,6 +63,7 @@ fun NowPlaying(
     onSeek: (Int) -> Unit,
     downloadStates: Map<Int, String> = emptyMap(),
     onDownloadClick: () -> Unit = {},
+    onDeleteClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -283,7 +284,7 @@ fun NowPlaying(
                 )
             }
 
-            // Download (or Downloaded checkmark)
+            // Download (or Downloaded checkmark / Delete)
             val downloadState = downloadStates[activeSong.id]
             val isOnline = activeSong.contentUri?.startsWith("jiosaavn://") == true || activeSong.contentUri?.startsWith("http") == true
             
@@ -295,14 +296,18 @@ fun NowPlaying(
                     .shadow(elevation = 1.dp, shape = CircleShape)
                     .background(
                         color = when {
-                            !isOnline || downloadState == "Downloaded" -> Color(0xFFE8F5E9)
+                            !isOnline || downloadState == "Downloaded" -> Color(0xFFFFE8E8) // Make it red-ish for delete
                             downloadState == "Downloading" -> Color(0xFFFFF3E0)
                             else -> Color(0xFFF0F0F0)
                         },
                         shape = CircleShape
                     )
-                    .clickable(enabled = isOnline && downloadState != "Downloading" && downloadState != "Downloaded") {
-                        onDownloadClick()
+                    .clickable(enabled = (isOnline && downloadState != "Downloading") || downloadState == "Downloaded" || !isOnline) {
+                        if (downloadState == "Downloaded" || !isOnline) {
+                            onDeleteClick()
+                        } else {
+                            onDownloadClick()
+                        }
                     },
                 contentAlignment = Alignment.Center
             ) {
@@ -314,9 +319,9 @@ fun NowPlaying(
                     )
                 } else if (!isOnline || downloadState == "Downloaded") {
                     Icon(
-                        imageVector = Icons.Rounded.Check,
-                        contentDescription = "Downloaded to Device",
-                        tint = Color(0xFF2E7D32),
+                        imageVector = androidx.compose.material.icons.rounded.Delete,
+                        contentDescription = "Delete Song",
+                        tint = Color(0xFFFF4444),
                         modifier = Modifier.size(20.dp)
                     )
                 } else {

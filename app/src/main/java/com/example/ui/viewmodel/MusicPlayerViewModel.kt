@@ -380,6 +380,73 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
+    fun deleteSong(context: Context, song: Song) {
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val cleanTitle = song.title.replace("[\\\\/:*?\"<>|]".toRegex(), "_")
+                val cleanArtist = song.artist.replace("[\\\\/:*?\"<>|]".toRegex(), "_")
+                val filename = "$cleanTitle - $cleanArtist.mp3"
+                
+                var deleted = false
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    val resolver = context.contentResolver
+                    val collection = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+                    val selection = "${MediaStore.Audio.Media.DISPLAY_NAME} = ?"
+                    val selectionArgs = arrayOf(filename)
+                    val deletedRows = resolver.delete(collection, selection, selectionArgs)
+                    if (deletedRows > 0) deleted = true
+                } else {
+                    val musicDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC)
+                    val targetDir = File(musicDir, "AcousticDownloads")
+                    val file = File(targetDir, filename)
+                    if (file.exists() && file.delete()) {
+                        deleted = true
+                        MediaScannerConnection.scanFile(
+                            context,
+                            arrayOf(file.absolutePath),
+                            arrayOf("audio/mpeg"),
+                            null
+                        )
+                    }
+                }
+
+                // If deleted by filename failed, try deleting by content URI if it's a local file
+                if (!deleted && song.contentUri?.startsWith("content://") == true) {
+                    try {
+                        val resolver = context.contentResolver
+                        val deletedRows = resolver.delete(Uri.parse(song.contentUri), null, null)
+                        if (deletedRows > 0) deleted = true
+                    } catch (e: Exception) {}
+                }
+
+                if (deleted) {
+                    val newMap = _downloadStates.value.toMutableMap()
+                    newMap.remove(song.id)
+                    _downloadStates.value = newMap
+                    withContext(Dispatchers.Main) {
+                        try {
+                            android.widget.Toast.makeText(context, "\"${song.title}\" deleted successfully.", android.widget.Toast.LENGTH_SHORT).show()
+                        } catch (t: Throwable) {}
+                        checkAndLoadSongs(context)
+                    }
+                } else {
+                    withContext(Dispatchers.Main) {
+                        try {
+                            android.widget.Toast.makeText(context, "Could not find or delete \"${song.title}\".", android.widget.Toast.LENGTH_SHORT).show()
+                        } catch (t: Throwable) {}
+                    }
+                }
+            } catch (e: Exception) {
+                Log.e("MusicPlayerVM", "Failed to delete song: ${e.message}", e)
+                withContext(Dispatchers.Main) {
+                    try {
+                        android.widget.Toast.makeText(context, "Delete failed: ${e.localizedMessage}", android.widget.Toast.LENGTH_SHORT).show()
+                    } catch (t: Throwable) {}
+                }
+            }
+        }
+    }
+
     private fun saveSongToMediaStore(
         context: Context,
         inputStream: InputStream,

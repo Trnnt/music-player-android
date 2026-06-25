@@ -452,6 +452,8 @@ object MusicPlayerManager {
         _isPlayerActive.value = true
         _totalDuration.value = song.duration
         _currentTime.value = 0
+        
+        requestAudioFocus()
 
         // Trigger the playback pill notification system
         triggerPlaybackPill(song)

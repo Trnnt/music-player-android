@@ -1553,7 +1553,8 @@ fun MainScreen(
                         onMinimize = { viewModel.setScreen("miniplayer") },
                         onSeek = { targetSecs -> viewModel.setCurrentTime(targetSecs) },
                         downloadStates = downloadStates,
-                        onDownloadClick = { viewModel.downloadSong(context, song) }
+                        onDownloadClick = { viewModel.downloadSong(context, song) },
+                        onDeleteClick = { viewModel.deleteSong(context, song) }
                     )
                 }
             }
