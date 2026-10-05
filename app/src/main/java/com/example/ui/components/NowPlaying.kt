@@ -39,6 +39,7 @@ import androidx.compose.material.icons.rounded.VolumeDown
 import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Delete
 
 @Composable
 fun NowPlaying(
@@ -319,7 +320,7 @@ fun NowPlaying(
                     )
                 } else if (!isOnline || downloadState == "Downloaded") {
                     Icon(
-                        imageVector = androidx.compose.material.icons.rounded.Delete,
+                        imageVector = Icons.Rounded.Delete,
                         contentDescription = "Delete Song",
                         tint = Color(0xFFFF4444),
                         modifier = Modifier.size(20.dp)
