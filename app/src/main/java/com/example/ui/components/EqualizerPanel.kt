@@ -208,7 +208,6 @@ fun EqualizerPanel(
                             inactiveColor = themeColors.textSecondary.copy(alpha = 0.2f),
                             contentDescription = "Equalizer level"
                         )
-                        )
                     }
 
                     // Treble Booster Slider
@@ -238,7 +237,6 @@ fun EqualizerPanel(
                             else themeColors.textSecondary.copy(alpha = 0.3f),
                             inactiveColor = themeColors.textSecondary.copy(alpha = 0.2f),
                             contentDescription = "Equalizer level"
-                        )
                         )
                     }
 
@@ -270,7 +268,6 @@ fun EqualizerPanel(
                             inactiveColor = themeColors.textSecondary.copy(alpha = 0.2f),
                             contentDescription = "Equalizer level"
                         )
-                        )
                     }
 
                     // Spatial 3D / Surround Slider
@@ -300,7 +297,6 @@ fun EqualizerPanel(
                             else themeColors.textSecondary.copy(alpha = 0.3f),
                             inactiveColor = themeColors.textSecondary.copy(alpha = 0.2f),
                             contentDescription = "Equalizer level"
-                        )
                         )
                     }
                 }

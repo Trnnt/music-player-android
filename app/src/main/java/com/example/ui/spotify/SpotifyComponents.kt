@@ -1,6 +1,8 @@
 package com.example.ui.spotify
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.aspectRatio
@@ -33,13 +35,19 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -518,7 +526,7 @@ fun DownloadBadge(state: String?) {
  * target. Replaces the Material3 default slider, whose tall pill thumb and
  * thick track made Now Playing look broken in the user's screenshot.
  */
-@androidx.compose.runtime.Composable
+@Composable
 fun SlimSlider(
     value: Float,
     valueRange: ClosedFloatingPointRange<Float>,
@@ -530,9 +538,7 @@ fun SlimSlider(
     contentDescription: String,
     modifier: Modifier = Modifier
 ) {
-    var widthPx by androidx.compose.runtime.remember {
-        androidx.compose.runtime.mutableFloatStateOf(1f)
-    }
+    var widthPx by remember { mutableFloatStateOf(1f) }
     val span = (valueRange.endInclusive - valueRange.start).coerceAtLeast(0.0001f)
     val fraction = ((value - valueRange.start) / span).coerceIn(0f, 1f)
 
@@ -544,15 +550,15 @@ fun SlimSlider(
             .fillMaxWidth()
             .height(32.dp)
             .semantics { this.contentDescription = contentDescription }
-            .androidx.compose.ui.layout.onSizeChanged { widthPx = it.width.toFloat() }
-            .androidx.compose.ui.input.pointer.pointerInput(valueRange) {
-                androidx.compose.foundation.gestures.detectTapGestures { offset ->
+            .onSizeChanged { widthPx = it.width.toFloat() }
+            .pointerInput(valueRange) {
+                detectTapGestures { offset ->
                     onValueChange(valueAt(offset.x))
                     onValueChangeFinished()
                 }
             }
-            .androidx.compose.ui.input.pointer.pointerInput(valueRange) {
-                androidx.compose.foundation.gestures.detectHorizontalDragGestures(
+            .pointerInput(valueRange) {
+                detectHorizontalDragGestures(
                     onDragStart = { offset -> onValueChange(valueAt(offset.x)) },
                     onDragEnd = { onValueChangeFinished() },
                     onHorizontalDrag = { change, _ ->
