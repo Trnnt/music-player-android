@@ -55,6 +55,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.ContinueEntry
 import com.example.data.Song
 import com.example.data.UserPlaylist
 import com.example.service.MoodRecommendation
@@ -70,6 +71,11 @@ private fun parseColor(hex: String, fallback: Color): Color = try {
 fun SpotifyHomeScreen(
     songs: List<Song>,
     recentlyPlayed: List<Song>,
+    continueListening: List<ContinueEntry> = emptyList(),
+    onResume: (ContinueEntry) -> Unit = {},
+    trendingSongs: List<Song> = emptyList(),
+    isTrendingLoading: Boolean = false,
+    onRefreshTrending: () -> Unit = {},
     likedSongs: List<Song>,
     playlists: List<UserPlaylist>,
     moodGreeting: String?,
@@ -175,6 +181,116 @@ fun SpotifyHomeScreen(
                     }
                     Text("Grant", color = theme.primary, fontWeight = FontWeight.Bold, fontSize = 14.sp)
                 }
+            }
+        }
+
+        // Continue Listening — real resume positions, persisted across restarts.
+        if (continueListening.isNotEmpty() && chip == "All") {
+            item {
+                Column {
+                    SectionTitle("Continue listening")
+                    Spacer(Modifier.height(12.dp))
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        items(continueListening) { entry ->
+                            Column(
+                                modifier = Modifier
+                                    .width(150.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(theme.cardBg)
+                                    .clickable { onResume(entry) }
+                                    .semantics {
+                                        contentDescription =
+                                            "Resume ${entry.song.title} at " +
+                                                formatDuration(entry.positionSec)
+                                    }
+                                    .padding(10.dp)
+                            ) {
+                                Artwork(song = entry.song, size = 130.dp, corner = 8.dp)
+                                Spacer(Modifier.height(10.dp))
+                                Text(
+                                    entry.song.title,
+                                    color = theme.textPrimary,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    entry.song.artist,
+                                    color = theme.textSecondary,
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Spacer(Modifier.height(8.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(4.dp)
+                                        .clip(RoundedCornerShape(2.dp))
+                                        .background(theme.surface)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth(entry.progress)
+                                            .height(4.dp)
+                                            .clip(RoundedCornerShape(2.dp))
+                                            .background(theme.primary)
+                                    )
+                                }
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    "${formatDuration(entry.positionSec)} of " +
+                                        formatDuration(entry.durationSec) + " · Resume",
+                                    color = theme.textSecondary,
+                                    fontSize = 11.sp
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Quick Picks — your own liked + recent + library, one tap to play all.
+        val quickPicks = (likedSongs + recentlyPlayed + songs)
+            .distinctBy { it.title.lowercase() + "|" + it.artist.lowercase() }
+            .take(8)
+        if (quickPicks.size >= 4 && chip == "All") {
+            item {
+                Column {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        SectionTitle("Quick picks", modifier = Modifier.weight(1f))
+                        Text(
+                            "Play all",
+                            color = theme.primary,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier
+                                .clickable {
+                                    actions.onPlayContext(quickPicks, 0, false, "Quick picks")
+                                }
+                                .padding(horizontal = 16.dp, vertical = 8.dp)
+                        )
+                    }
+                    Spacer(Modifier.height(4.dp))
+                }
+            }
+            items(quickPicks.take(5)) { song ->
+                val index = quickPicks.indexOf(song)
+                SongRow(
+                    song = song,
+                    actions = actions,
+                    onClick = {
+                        actions.onPlayContext(quickPicks, index, false, "Quick picks")
+                    }
+                )
             }
         }
 
@@ -284,7 +400,7 @@ fun SpotifyHomeScreen(
                                     imageUrl = songs.firstOrNull()?.imageUrl,
                                     onClick = {
                                         if (songs.isNotEmpty()) {
-                                            actions.onPlayContext(songs.shuffled(), 0, false)
+                                            actions.onPlayContext(songs.shuffled(), 0, false, "Discover Weekly")
                                         }
                                     }
                                 )
@@ -297,7 +413,7 @@ fun SpotifyHomeScreen(
                                     imageUrl = songs.getOrNull(1)?.imageUrl,
                                     onClick = {
                                         if (songs.isNotEmpty()) {
-                                            actions.onPlayContext(songs, 0, false)
+                                            actions.onPlayContext(songs, 0, false, "Release Radar")
                                         }
                                     }
                                 )
@@ -352,7 +468,7 @@ fun SpotifyHomeScreen(
                                 subtitle = artistSongs.take(3).joinToString(", ") { it.title },
                                 color = artistSongs.first().color,
                                 imageUrl = artistSongs.first().imageUrl,
-                                onClick = { actions.onPlayContext(artistSongs, 0, true) }
+                                onClick = { actions.onPlayContext(artistSongs, 0, true, "$artist Mix") }
                             )
                         }
                     }
@@ -381,6 +497,45 @@ fun SpotifyHomeScreen(
                         }
                     }
                 }
+            }
+        }
+
+        // Trending online — live results from the online service, real streams.
+        if (chip != "Mixes" && (trendingSongs.isNotEmpty() || isTrendingLoading)) {
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    SectionTitle("Trending online", modifier = Modifier.weight(1f))
+                    if (isTrendingLoading) {
+                        CircularProgressIndicator(
+                            color = theme.primary,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier
+                                .padding(end = 16.dp)
+                                .size(20.dp)
+                        )
+                    } else {
+                        IconButton(onClick = onRefreshTrending, modifier = Modifier.size(48.dp)) {
+                            Icon(
+                                Icons.Rounded.Refresh,
+                                contentDescription = "Refresh trending online songs",
+                                tint = theme.textSecondary
+                            )
+                        }
+                    }
+                }
+            }
+            items(trendingSongs.take(6)) { song ->
+                val index = trendingSongs.indexOf(song)
+                SongRow(
+                    song = song,
+                    actions = actions,
+                    onClick = {
+                        actions.onPlayContext(trendingSongs, index, false, "Trending online")
+                    }
+                )
             }
         }
 
@@ -653,7 +808,7 @@ fun SpotifySearchScreen(
                             .background(theme.cardBg)
                             .clickable {
                                 onSubmitSearch(query)
-                                actions.onPlay(top)
+                                actions.onPlayContext(combined, 0, false, "Search")
                             }
                             .padding(16.dp)
                     ) {
@@ -685,9 +840,38 @@ fun SpotifySearchScreen(
                         actions = actions,
                         onClick = {
                             onSubmitSearch(query)
-                            actions.onPlay(song)
+                            actions.onPlayContext(
+                                combined, combined.indexOf(song), false, "Search"
+                            )
                         }
                     )
+                }
+                if (!isSearching && combined.isEmpty()) {
+                    item {
+                        Column {
+                            EmptyState(
+                                icon = Icons.Filled.Search,
+                                title = "No results for \"$query\"",
+                                subtitle = "Check the spelling, or check your connection " +
+                                    "and try again."
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .padding(horizontal = 16.dp)
+                                    .clip(RoundedCornerShape(20.dp))
+                                    .background(theme.primary)
+                                    .clickable { onSubmitSearch(query) }
+                                    .padding(horizontal = 20.dp, vertical = 10.dp)
+                            ) {
+                                Text(
+                                    "Search again",
+                                    color = Color.Black,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
                 }
             }
             if (filter == "Artists" || (filter == "All" && artists.isNotEmpty())) {

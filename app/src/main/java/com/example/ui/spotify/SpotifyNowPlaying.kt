@@ -4,6 +4,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -54,20 +56,22 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import kotlinx.coroutines.delay
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -75,6 +79,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.PlaybackStatus
 import com.example.data.Song
 import com.example.ui.components.ArcCarousel
 import com.example.ui.components.VinylRecord
@@ -93,11 +98,7 @@ fun SpotifyBottomNav(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .background(
-                Brush.verticalGradient(
-                    listOf(theme.background.copy(alpha = 0.85f), theme.bottomNavBg)
-                )
-            )
+            .background(theme.bottomNavBg)
             .navigationBarsPadding()
             .height(64.dp),
         horizontalArrangement = Arrangement.SpaceEvenly,
@@ -170,6 +171,8 @@ private fun NavItem(
 fun SpotifyMiniPlayer(
     song: Song,
     isPlaying: Boolean,
+    playbackStatus: PlaybackStatus = PlaybackStatus.IDLE,
+    playbackError: String? = null,
     currentTime: Int,
     totalDuration: Int,
     isLiked: Boolean,
@@ -192,8 +195,9 @@ fun SpotifyMiniPlayer(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 8.dp)
-            .clip(RoundedCornerShape(8.dp))
+            .clip(RoundedCornerShape(12.dp))
             .background(theme.cardBg)
+            .border(1.dp, theme.surface, RoundedCornerShape(12.dp))
     ) {
         Row(
             modifier = Modifier
@@ -235,8 +239,17 @@ fun SpotifyMiniPlayer(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        song.artist,
-                        color = theme.textSecondary,
+                        when {
+                            playbackStatus == PlaybackStatus.BUFFERING -> "Buffering…"
+                            playbackStatus == PlaybackStatus.ERROR ->
+                                playbackError ?: "Playback failed — tap to retry"
+                            else -> song.artist
+                        },
+                        color = if (playbackStatus == PlaybackStatus.ERROR) {
+                            Color(0xFFE22134)
+                        } else {
+                            theme.textSecondary
+                        },
                         fontSize = 12.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -251,7 +264,13 @@ fun SpotifyMiniPlayer(
                 )
             }
             IconButton(onClick = onTogglePlay, modifier = Modifier.size(48.dp)) {
-                if (isPlaying) {
+                if (playbackStatus == PlaybackStatus.BUFFERING) {
+                    CircularProgressIndicator(
+                        color = theme.textPrimary,
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(24.dp)
+                    )
+                } else if (isPlaying) {
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         Box(Modifier.size(width = 4.dp, height = 18.dp).background(theme.textPrimary))
                         Box(Modifier.size(width = 4.dp, height = 18.dp).background(theme.textPrimary))
@@ -279,7 +298,7 @@ fun SpotifyMiniPlayer(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(2.dp),
-            color = theme.textPrimary,
+            color = theme.primary,
             trackColor = theme.surface
         )
     }
@@ -297,6 +316,11 @@ fun SpotifyNowPlaying(
     volume: Float,
     playbackSpeed: Float,
     queue: List<Song>,
+    playbackStatus: PlaybackStatus = PlaybackStatus.IDLE,
+    playbackError: String? = null,
+    contextLabel: String = "MuZik",
+    abLoopStart: Int? = null,
+    abLoopEnd: Int? = null,
     downloadState: String?,
     isFollowingArtist: Boolean,
     onMinimize: () -> Unit,
@@ -313,6 +337,9 @@ fun SpotifyNowPlaying(
     onOpenSleepTimer: () -> Unit,
     onSetSpeed: (Float) -> Unit,
     onVolumeChange: (Float) -> Unit,
+    onSeekBy: (Int) -> Unit = {},
+    onCycleAbLoop: () -> Unit = {},
+    onRetry: () -> Unit = {},
     onPlayQueueItem: (Int) -> Unit,
     onRemoveQueueItem: (Int) -> Unit,
     onMoveQueueItem: (Int, Int) -> Unit,
@@ -334,19 +361,40 @@ fun SpotifyNowPlaying(
 
     var artworkDragX by remember { mutableFloatStateOf(0f) }
     var artworkDragY by remember { mutableFloatStateOf(0f) }
+    var seekIndicator by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(seekIndicator) {
+        if (seekIndicator != null) {
+            delay(750)
+            seekIndicator = null
+        }
+    }
+    val isBuffering = playbackStatus == PlaybackStatus.BUFFERING
 
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    listOf(
-                        song.color.copy(alpha = if (theme.isDark) 0.75f else 0.35f),
-                        theme.background
+            .background(theme.background)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null
+            ) { /* consume touches: Now Playing is a full-screen surface */ }
+    ) {
+        // Album tint gradient, composited over the solid background above so
+        // the screen behind can never bleed through (the reported bug).
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            song.color.copy(alpha = if (theme.isDark) 0.55f else 0.25f),
+                            Color.Transparent
+                        ),
+                        startY = 0f,
+                        endY = 900f
                     )
                 )
-            )
-    ) {
+        )
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -381,7 +429,7 @@ fun SpotifyNowPlaying(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        if (song.album.isNotBlank()) song.album else "MuZik",
+                        contextLabel,
                         color = theme.textPrimary,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
@@ -432,6 +480,23 @@ fun SpotifyNowPlaying(
                                 artworkDragY += amount
                             }
                         )
+                    }
+                    .pointerInput(song.id) {
+                        // Double-tap left/right half: seek -10s / +10s.
+                        detectTapGestures(
+                            onDoubleTap = { offset ->
+                                if (offset.x < size.width / 2f) {
+                                    onSeekBy(-10)
+                                    seekIndicator = "-10s"
+                                } else {
+                                    onSeekBy(10)
+                                    seekIndicator = "+10s"
+                                }
+                            }
+                        )
+                    }
+                    .graphicsLayer {
+                        translationX = artworkDragX * 0.25f
                     },
                 contentAlignment = Alignment.Center
             ) {
@@ -468,7 +533,78 @@ fun SpotifyNowPlaying(
                         )
                     }
                 } else {
-                    Artwork(song = song, size = 340.dp, corner = 8.dp, fillWidth = true)
+                    Artwork(song = song, size = 340.dp, corner = 12.dp, fillWidth = true)
+                }
+
+                if (isBuffering) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color.Black.copy(alpha = 0.45f))
+                            .padding(horizontal = 20.dp, vertical = 16.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            CircularProgressIndicator(
+                                color = Color.White,
+                                strokeWidth = 3.dp,
+                                modifier = Modifier.size(36.dp)
+                            )
+                            Spacer(Modifier.height(10.dp))
+                            Text(
+                                "Buffering…",
+                                color = Color.White,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
+
+                seekIndicator?.let { label ->
+                    Box(
+                        modifier = Modifier
+                            .align(
+                                if (label.startsWith("-")) {
+                                    Alignment.CenterStart
+                                } else {
+                                    Alignment.CenterEnd
+                                }
+                            )
+                            .padding(horizontal = 20.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.55f))
+                            .padding(horizontal = 18.dp, vertical = 14.dp)
+                    ) {
+                        Text(
+                            label,
+                            color = Color.White,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+
+                // Visual mode toggle (artwork / vinyl / arc) as an artwork chip.
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(10.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.5f))
+                        .clickable { visualMode = (visualMode + 1) % 3 }
+                        .semantics {
+                            contentDescription =
+                                "Switch player visual: artwork, vinyl or arc carousel"
+                        }
+                        .padding(10.dp)
+                ) {
+                    Icon(
+                        Icons.Rounded.Album,
+                        contentDescription = null,
+                        tint = if (visualMode != 0) theme.primary else Color.White,
+                        modifier = Modifier.size(20.dp)
+                    )
                 }
             }
 
@@ -505,11 +641,61 @@ fun SpotifyNowPlaying(
                 }
             }
 
+            if (playbackStatus == PlaybackStatus.ERROR) {
+                Spacer(Modifier.height(16.dp))
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(theme.cardBg)
+                        .border(1.dp, Color(0xFFE22134), RoundedCornerShape(12.dp))
+                        .padding(16.dp)
+                ) {
+                    Text(
+                        playbackError ?: "Playback failed.",
+                        color = theme.textPrimary,
+                        fontSize = 14.sp
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(20.dp))
+                                .background(theme.primary)
+                                .clickable { onRetry() }
+                                .padding(horizontal = 20.dp, vertical = 10.dp)
+                        ) {
+                            Text(
+                                "Retry",
+                                color = Color.Black,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(20.dp))
+                                .border(1.dp, theme.textSecondary, RoundedCornerShape(20.dp))
+                                .clickable { onNext() }
+                                .padding(horizontal = 20.dp, vertical = 10.dp)
+                        ) {
+                            Text(
+                                "Skip track",
+                                color = theme.textPrimary,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+            }
+
             Spacer(Modifier.height(16.dp))
 
-            // Seek bar
-            Slider(
+            // Seek bar — slim professional slider (no tall Material thumb).
+            SlimSlider(
                 value = seekValue.coerceIn(0f, totalDuration.coerceAtLeast(1).toFloat()),
+                valueRange = 0f..totalDuration.coerceAtLeast(1).toFloat(),
                 onValueChange = {
                     isSeeking = true
                     seekValue = it
@@ -518,15 +704,10 @@ fun SpotifyNowPlaying(
                     onSeek(seekValue.toInt())
                     isSeeking = false
                 },
-                valueRange = 0f..totalDuration.coerceAtLeast(1).toFloat(),
-                colors = SliderDefaults.colors(
-                    thumbColor = Color.White,
-                    activeTrackColor = Color.White,
-                    inactiveTrackColor = theme.surface
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .semantics { contentDescription = "Seek" }
+                activeColor = theme.primary,
+                inactiveColor = theme.surface,
+                thumbColor = theme.textPrimary,
+                contentDescription = "Seek"
             )
             Row(modifier = Modifier.fillMaxWidth()) {
                 Text(
@@ -536,7 +717,11 @@ fun SpotifyNowPlaying(
                 )
                 Spacer(Modifier.weight(1f))
                 Text(
-                    formatDuration(totalDuration),
+                    "-" + formatDuration(
+                        (totalDuration -
+                            (if (isSeeking) seekValue.toInt() else currentTime))
+                            .coerceAtLeast(0)
+                    ),
                     color = theme.textSecondary,
                     fontSize = 12.sp
                 )
@@ -580,7 +765,13 @@ fun SpotifyNowPlaying(
                         .semantics { contentDescription = if (isPlaying) "Pause" else "Play" },
                     contentAlignment = Alignment.Center
                 ) {
-                    if (isPlaying) {
+                    if (isBuffering) {
+                        CircularProgressIndicator(
+                            color = Color.Black,
+                            strokeWidth = 3.dp,
+                            modifier = Modifier.size(32.dp)
+                        )
+                    } else if (isPlaying) {
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             Box(Modifier.size(width = 6.dp, height = 26.dp).background(Color.Black))
                             Box(Modifier.size(width = 6.dp, height = 26.dp).background(Color.Black))
@@ -665,14 +856,33 @@ fun SpotifyNowPlaying(
                         }
                     }
                 }
-                IconButton(
-                    onClick = { visualMode = (visualMode + 1) % 3 },
-                    modifier = Modifier.size(48.dp)
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clickable { onCycleAbLoop() }
+                        .semantics {
+                            contentDescription = when {
+                                abLoopEnd != null ->
+                                    "A-B loop on, ${formatDuration(abLoopStart ?: 0)} to " +
+                                        "${formatDuration(abLoopEnd)}; tap to clear"
+                                abLoopStart != null ->
+                                    "A-B loop start set at ${formatDuration(abLoopStart)}; " +
+                                        "tap to set the end point"
+                                else -> "Set A-B loop start point"
+                            }
+                        },
+                    contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        Icons.Rounded.Album,
-                        contentDescription = "Switch player visual: artwork, vinyl or arc carousel",
-                        tint = if (visualMode != 0) theme.primary else theme.textSecondary
+                    Text(
+                        when {
+                            abLoopEnd != null -> "A-B"
+                            abLoopStart != null -> "A-"
+                            else -> "A-B"
+                        },
+                        color = if (abLoopStart != null) theme.primary
+                        else theme.textSecondary,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold
                     )
                 }
                 IconButton(onClick = { showQueue = true }, modifier = Modifier.size(48.dp)) {
@@ -686,27 +896,29 @@ fun SpotifyNowPlaying(
 
             Spacer(Modifier.height(8.dp))
 
-            // Volume (existing MuZik feature, kept)
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            // Volume — subtle slim control (system volume still works too).
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(horizontal = 4.dp)
+            ) {
                 Icon(
                     Icons.Rounded.VolumeUp,
                     contentDescription = null,
                     tint = theme.textSecondary,
-                    modifier = Modifier.size(20.dp)
+                    modifier = Modifier.size(18.dp)
                 )
-                Slider(
+                Spacer(Modifier.width(8.dp))
+                SlimSlider(
                     value = volume,
-                    onValueChange = onVolumeChange,
                     valueRange = 0f..1f,
-                    colors = SliderDefaults.colors(
-                        thumbColor = Color.White,
-                        activeTrackColor = theme.primary,
-                        inactiveTrackColor = theme.surface
-                    ),
-                    modifier = Modifier
-                        .weight(1f)
-                        .semantics { contentDescription = "Volume" }
+                    onValueChange = onVolumeChange,
+                    activeColor = theme.textSecondary,
+                    inactiveColor = theme.surface,
+                    thumbColor = theme.textSecondary,
+                    contentDescription = "Volume",
+                    modifier = Modifier.weight(1f)
                 )
+                Spacer(Modifier.width(8.dp))
                 DownloadBadge(downloadState)
             }
 

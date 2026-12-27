@@ -17,6 +17,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.ui.spotify.SlimSlider
 
 @Composable
 fun EqualizerPanel(
@@ -198,19 +199,15 @@ fun EqualizerPanel(
                                 fontWeight = FontWeight.Bold
                             )
                         }
-                        Slider(
+                        SlimSlider(
                             value = bassBoost,
-                            onValueChange = onBassBoostChange,
                             valueRange = 0f..100f,
-                            enabled = isEffectsEnabled,
-                            colors = SliderDefaults.colors(
-                                thumbColor = themeColors.primary,
-                                activeTrackColor = themeColors.primary,
-                                inactiveTrackColor = themeColors.textSecondary.copy(alpha = 0.2f),
-                                disabledThumbColor = themeColors.textSecondary.copy(alpha = 0.3f),
-                                disabledActiveTrackColor = themeColors.textSecondary.copy(alpha = 0.2f),
-                                disabledInactiveTrackColor = themeColors.textSecondary.copy(alpha = 0.1f)
-                            )
+                            onValueChange = { if (isEffectsEnabled) onBassBoostChange(it) },
+                            activeColor = if (isEffectsEnabled) themeColors.primary
+                            else themeColors.textSecondary.copy(alpha = 0.3f),
+                            inactiveColor = themeColors.textSecondary.copy(alpha = 0.2f),
+                            contentDescription = "Equalizer level"
+                        )
                         )
                     }
 
@@ -233,19 +230,15 @@ fun EqualizerPanel(
                                 fontWeight = FontWeight.Bold
                             )
                         }
-                        Slider(
+                        SlimSlider(
                             value = treble,
-                            onValueChange = onTrebleChange,
                             valueRange = 0f..100f,
-                            enabled = isEffectsEnabled,
-                            colors = SliderDefaults.colors(
-                                thumbColor = themeColors.primary,
-                                activeTrackColor = themeColors.primary,
-                                inactiveTrackColor = themeColors.textSecondary.copy(alpha = 0.2f),
-                                disabledThumbColor = themeColors.textSecondary.copy(alpha = 0.3f),
-                                disabledActiveTrackColor = themeColors.textSecondary.copy(alpha = 0.2f),
-                                disabledInactiveTrackColor = themeColors.textSecondary.copy(alpha = 0.1f)
-                            )
+                            onValueChange = { if (isEffectsEnabled) onTrebleChange(it) },
+                            activeColor = if (isEffectsEnabled) themeColors.primary
+                            else themeColors.textSecondary.copy(alpha = 0.3f),
+                            inactiveColor = themeColors.textSecondary.copy(alpha = 0.2f),
+                            contentDescription = "Equalizer level"
+                        )
                         )
                     }
 
@@ -268,19 +261,15 @@ fun EqualizerPanel(
                                 fontWeight = FontWeight.Bold
                             )
                         }
-                        Slider(
+                        SlimSlider(
                             value = vocalClarity,
-                            onValueChange = onVocalClarityChange,
                             valueRange = 0f..100f,
-                            enabled = isEffectsEnabled,
-                            colors = SliderDefaults.colors(
-                                thumbColor = themeColors.primary,
-                                activeTrackColor = themeColors.primary,
-                                inactiveTrackColor = themeColors.textSecondary.copy(alpha = 0.2f),
-                                disabledThumbColor = themeColors.textSecondary.copy(alpha = 0.3f),
-                                disabledActiveTrackColor = themeColors.textSecondary.copy(alpha = 0.2f),
-                                disabledInactiveTrackColor = themeColors.textSecondary.copy(alpha = 0.1f)
-                            )
+                            onValueChange = { if (isEffectsEnabled) onVocalClarityChange(it) },
+                            activeColor = if (isEffectsEnabled) themeColors.primary
+                            else themeColors.textSecondary.copy(alpha = 0.3f),
+                            inactiveColor = themeColors.textSecondary.copy(alpha = 0.2f),
+                            contentDescription = "Equalizer level"
+                        )
                         )
                     }
 
@@ -303,19 +292,15 @@ fun EqualizerPanel(
                                 fontWeight = FontWeight.Bold
                             )
                         }
-                        Slider(
+                        SlimSlider(
                             value = surroundSound,
-                            onValueChange = onSurroundSoundChange,
                             valueRange = 0f..100f,
-                            enabled = isEffectsEnabled,
-                            colors = SliderDefaults.colors(
-                                thumbColor = themeColors.primary,
-                                activeTrackColor = themeColors.primary,
-                                inactiveTrackColor = themeColors.textSecondary.copy(alpha = 0.2f),
-                                disabledThumbColor = themeColors.textSecondary.copy(alpha = 0.3f),
-                                disabledActiveTrackColor = themeColors.textSecondary.copy(alpha = 0.2f),
-                                disabledInactiveTrackColor = themeColors.textSecondary.copy(alpha = 0.1f)
-                            )
+                            onValueChange = { if (isEffectsEnabled) onSurroundSoundChange(it) },
+                            activeColor = if (isEffectsEnabled) themeColors.primary
+                            else themeColors.textSecondary.copy(alpha = 0.3f),
+                            inactiveColor = themeColors.textSecondary.copy(alpha = 0.2f),
+                            contentDescription = "Equalizer level"
+                        )
                         )
                     }
                 }

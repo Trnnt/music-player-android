@@ -182,6 +182,15 @@ fun MainScreen(
     val vocalClarityValue by viewModel.vocalPresencePower.collectAsState()
     val surroundSoundValue by viewModel.spatialReverbPower.collectAsState()
     val isEffectsEnabled by viewModel.isEffectsEnabled.collectAsState()
+    val playbackStatus by viewModel.playbackStatus.collectAsState()
+    val playbackError by viewModel.playbackError.collectAsState()
+    val contextLabel by viewModel.contextLabel.collectAsState()
+    val continueListening by viewModel.continueListening.collectAsState()
+    val abLoopStart by viewModel.abLoopStart.collectAsState()
+    val abLoopEnd by viewModel.abLoopEnd.collectAsState()
+    val streamQualityKbps by viewModel.streamQualityKbps.collectAsState()
+    val trendingSongs by viewModel.trendingSongs.collectAsState()
+    val isTrendingLoading by viewModel.isTrendingLoading.collectAsState()
 
     // Navigation
     var tab by remember { mutableStateOf(SpotifyTab.Home) }
@@ -410,8 +419,8 @@ fun MainScreen(
 
     val actions = SongActions(
         onPlay = { song -> viewModel.playSong(song) },
-        onPlayContext = { contextSongs, start, shuffle ->
-            viewModel.playContext(contextSongs, start, shuffle)
+        onPlayContext = { contextSongs, start, shuffle, label ->
+            viewModel.playContext(contextSongs, start, shuffle, label)
         },
         onMenu = { song ->
             menuSong = song
@@ -523,7 +532,9 @@ fun MainScreen(
                                 onOpenEqualizer = { showEqualizerConfig = true },
                                 onOpenSleepTimer = { showSleepTimerConfig = true },
                                 onOpenVoice = { showVoiceAssistantSheet = true },
-                                onOpenGreatSage = { showGreatSage = true }
+                                onOpenGreatSage = { showGreatSage = true },
+                                streamQualityKbps = streamQualityKbps,
+                                onSetStreamQuality = { viewModel.setStreamQuality(it) }
                             )
                             dest is Destination.Liked -> SpotifyPlaylistScreen(
                                 title = "Liked Songs",
@@ -651,6 +662,13 @@ fun MainScreen(
                                 SpotifyTab.Home -> SpotifyHomeScreen(
                                     songs = songsList,
                                     recentlyPlayed = recentlyPlayed,
+                                    continueListening = continueListening,
+                                    onResume = { entry ->
+                                        viewModel.resumeSong(entry.song, entry.positionSec)
+                                    },
+                                    trendingSongs = trendingSongs,
+                                    isTrendingLoading = isTrendingLoading,
+                                    onRefreshTrending = { viewModel.fetchTrending() },
                                     likedSongs = likedSongs,
                                     playlists = playlists,
                                     moodGreeting = moodGreeting,
@@ -669,7 +687,7 @@ fun MainScreen(
                                             rec.matchingSongIds.contains(it.id)
                                         }.distinctBy { it.id }
                                         if (matches.isNotEmpty()) {
-                                            viewModel.playContext(matches, 0, false)
+                                            viewModel.playContext(matches, 0, false, rec.name)
                                             viewModel.selectMoodFilter(rec)
                                         } else {
                                             viewModel.setSearchQuery(rec.name)
@@ -754,6 +772,8 @@ fun MainScreen(
                             SpotifyMiniPlayer(
                                 song = song,
                                 isPlaying = isPlaying,
+                                playbackStatus = playbackStatus,
+                                playbackError = playbackError,
                                 currentTime = currentTime,
                                 totalDuration = totalDuration,
                                 isLiked = isLiked(song),
@@ -807,6 +827,11 @@ fun MainScreen(
                             volume = volume,
                             playbackSpeed = playbackSpeed,
                             queue = queue,
+                            playbackStatus = playbackStatus,
+                            playbackError = playbackError,
+                            contextLabel = contextLabel,
+                            abLoopStart = abLoopStart,
+                            abLoopEnd = abLoopEnd,
                             downloadState = downloadStates[song.id],
                             isFollowingArtist = followedArtists.contains(song.artist),
                             onMinimize = { minimizeNowPlaying() },
@@ -828,6 +853,9 @@ fun MainScreen(
                             onOpenSleepTimer = { showSleepTimerConfig = true },
                             onSetSpeed = { viewModel.setPlaybackSpeed(it) },
                             onVolumeChange = { viewModel.setVolume(it) },
+                            onSeekBy = { viewModel.seekBy(it) },
+                            onCycleAbLoop = { viewModel.cycleAbLoop() },
+                            onRetry = { viewModel.retryPlayback() },
                             onPlayQueueItem = { viewModel.playQueueItem(it) },
                             onRemoveQueueItem = { viewModel.removeFromQueue(it) },
                             onMoveQueueItem = { from, to -> viewModel.moveQueueItem(from, to) },
@@ -894,6 +922,13 @@ fun MainScreen(
                                 item {
                                     MenuItemRow(Icons.Rounded.PlayArrow, "Play") {
                                         viewModel.playSong(song)
+                                        menuSong = null
+                                    }
+                                }
+                                item {
+                                    MenuItemRow(Icons.Rounded.PlayArrow, "Play next") {
+                                        viewModel.playNextInQueue(song)
+                                        toast("Playing next")
                                         menuSong = null
                                     }
                                 }

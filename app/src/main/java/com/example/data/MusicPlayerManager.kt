@@ -15,6 +15,8 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
+enum class PlaybackStatus { IDLE, BUFFERING, PLAYING, PAUSED, ERROR }
+
 object MusicPlayerManager {
     private var mediaPlayer: MediaPlayer? = null
     private var appContext: Context? = null
@@ -23,18 +25,66 @@ object MusicPlayerManager {
     private var audioManager: AudioManager? = null
     private var focusRequest: AudioFocusRequest? = null
 
+    // True when playback was interrupted by a transient focus loss (call,
+    // navigation prompt) and should resume by itself when focus returns.
+    private var resumeOnFocusGain = false
+    private var isDucked = false
+
     private val audioFocusChangeListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
-        when (focusChange) {
-            AudioManager.AUDIOFOCUS_LOSS,
-            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT,
-            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
-                if (_isPlaying.value) {
-                    scope.launch(Dispatchers.Main) {
-                        setPlaying(false)
+        scope.launch(Dispatchers.Main) {
+            when (focusChange) {
+                AudioManager.AUDIOFOCUS_LOSS -> {
+                    // Another app took audio for good: pause, never auto-resume.
+                    resumeOnFocusGain = false
+                    isDucked = false
+                    if (_isPlaying.value) pauseInternal()
+                }
+                AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+                    // Phone call / alarm: pause now, resume when it ends.
+                    if (_isPlaying.value) {
+                        resumeOnFocusGain = true
+                        pauseInternal()
+                    }
+                }
+                AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                    // Short prompt: keep playing quietly instead of pausing.
+                    if (_isPlaying.value) {
+                        isDucked = true
+                        applyEffectiveVolume()
+                    }
+                }
+                AudioManager.AUDIOFOCUS_GAIN -> {
+                    if (isDucked) {
+                        isDucked = false
+                        applyEffectiveVolume()
+                    }
+                    if (resumeOnFocusGain) {
+                        resumeOnFocusGain = false
+                        setPlaying(true)
                     }
                 }
             }
         }
+    }
+
+    private fun applyEffectiveVolume() {
+        val effective = if (isDucked) _volume.value * 0.2f else _volume.value
+        try {
+            mediaPlayer?.setVolume(effective, effective)
+        } catch (e: Throwable) {}
+    }
+
+    /** Pause without abandoning audio focus, so transient interruptions can resume. */
+    private fun pauseInternal() {
+        _isPlaying.value = false
+        if (_playbackStatus.value == PlaybackStatus.PLAYING) {
+            _playbackStatus.value = PlaybackStatus.PAUSED
+        }
+        try {
+            if (mediaPlayer?.isPlaying == true) mediaPlayer?.pause()
+        } catch (e: Throwable) {}
+        saveContinuePosition()
+        triggerServiceUpdate()
     }
 
     private var fadingOutPlayer: MediaPlayer? = null
@@ -120,11 +170,131 @@ object MusicPlayerManager {
     private val _playbackSpeed = MutableStateFlow(1.0f)
     val playbackSpeed = _playbackSpeed.asStateFlow()
 
+    // --- Professional playback state: buffering / error / context / A-B loop ---
+    private val _playbackStatus = MutableStateFlow(PlaybackStatus.IDLE)
+    val playbackStatus = _playbackStatus.asStateFlow()
+
+    private val _playbackError = MutableStateFlow<String?>(null)
+    val playbackError = _playbackError.asStateFlow()
+
+    /** Where the current track was started from ("Liked Songs", a playlist name...). */
+    private val _contextLabel = MutableStateFlow("MuZik")
+    val contextLabel = _contextLabel.asStateFlow()
+
+    private val _continueListening = MutableStateFlow<List<ContinueEntry>>(emptyList())
+    val continueListening = _continueListening.asStateFlow()
+
+    private val _abLoopStart = MutableStateFlow<Int?>(null)
+    val abLoopStart = _abLoopStart.asStateFlow()
+
+    private val _abLoopEnd = MutableStateFlow<Int?>(null)
+    val abLoopEnd = _abLoopEnd.asStateFlow()
+
+    private val _streamQualityKbps = MutableStateFlow(PlaybackStore.DEFAULT_QUALITY)
+    val streamQualityKbps = _streamQualityKbps.asStateFlow()
+
+    private var consecutiveFailures = 0
+    private var pendingResumeSec = 0
+    private var lastContinueSaveSec = -1
+
+    fun setContextLabel(label: String) {
+        _contextLabel.value = label.ifBlank { "MuZik" }
+    }
+
+    fun setStreamQuality(kbps: Int) {
+        if (kbps !in PlaybackStore.SUPPORTED_QUALITIES) return
+        _streamQualityKbps.value = kbps
+        appContext?.let { PlaybackStore.saveStreamQuality(it, kbps) }
+    }
+
+    /** Insert a track to play immediately after the current one. */
+    fun playNextInQueue(song: Song) {
+        _queue.value = listOf(song) + _queue.value
+    }
+
+    fun seekBy(deltaSec: Int) {
+        setCurrentTime(_currentTime.value + deltaSec)
+    }
+
+    /**
+     * A-B loop: first tap marks A at the current position, second tap marks
+     * B and looping starts, third tap clears it.
+     */
+    fun cycleAbLoop() {
+        val now = _currentTime.value
+        when {
+            _abLoopStart.value == null -> {
+                _abLoopStart.value = now
+                _abLoopEnd.value = null
+            }
+            _abLoopEnd.value == null -> {
+                if (now > (_abLoopStart.value ?: 0) + 1) {
+                    _abLoopEnd.value = now
+                } else {
+                    _abLoopStart.value = now
+                }
+            }
+            else -> clearAbLoop()
+        }
+    }
+
+    fun clearAbLoop() {
+        _abLoopStart.value = null
+        _abLoopEnd.value = null
+    }
+
+    /** Retry the current track after a stream failure, from the same spot. */
+    fun retryPlayback() {
+        val song = getActiveSong() ?: return
+        consecutiveFailures = 0
+        _playbackError.value = null
+        _isPlaying.value = true
+        pendingResumeSec = _currentTime.value
+        playActiveSong()
+        Log.d("MusicPlayerManager", "Retrying playback of ${song.title}")
+    }
+
+    private fun saveContinuePosition() {
+        val context = appContext ?: return
+        val song = getActiveSong() ?: return
+        val pos = _currentTime.value
+        val dur = _totalDuration.value
+        val rest = _continueListening.value.filterNot {
+            it.song.title.equals(song.title, true) && it.song.artist.equals(song.artist, true)
+        }
+        _continueListening.value = if (pos >= 15 && dur > 0 && pos < dur - 15) {
+            listOf(ContinueEntry(song, pos, dur)) + rest
+        } else {
+            rest
+        }
+        PlaybackStore.saveContinueListening(context, _continueListening.value)
+    }
+
+    /**
+     * One honest failure path for every stream error: never substitute a
+     * different song. Skips ahead a limited number of times when there is
+     * somewhere to skip to, otherwise stops with a visible error + retry.
+     */
+    private fun handlePlaybackError(reason: String) {
+        consecutiveFailures += 1
+        val hasNext = _queue.value.isNotEmpty() || _songs.value.size > 1
+        _playbackError.value = reason
+        if (hasNext && consecutiveFailures < 3) {
+            _playbackStatus.value = PlaybackStatus.BUFFERING
+            scope.launch(Dispatchers.Main) {
+                delay(1200)
+                playNextSong(isAuto = true)
+            }
+        } else {
+            _isPlaying.value = false
+            _playbackStatus.value = PlaybackStatus.ERROR
+            triggerServiceUpdate()
+        }
+    }
+
     fun setVolume(value: Float) {
         _volume.value = value.coerceIn(0f, 1f)
-        try {
-            mediaPlayer?.setVolume(_volume.value, _volume.value)
-        } catch (e: Throwable) {}
+        applyEffectiveVolume()
     }
 
     fun toggleSingleLoop() {
@@ -291,6 +461,11 @@ object MusicPlayerManager {
     fun initialize(context: Context) {
         appContext = context.applicationContext
         audioManager = context.applicationContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        if (isInitialized) return
+        isInitialized = true
+        _streamQualityKbps.value = PlaybackStore.loadStreamQuality(context)
+        _recentlyPlayed.value = PlaybackStore.loadRecentlyPlayed(context)
+        _continueListening.value = PlaybackStore.loadContinueListening(context)
         
         // Register Noisy Receiver to pause when headphones are disconnected
         try {
@@ -306,13 +481,6 @@ object MusicPlayerManager {
             Log.e("MusicPlayerManager", "Failed to register AUDIO_BECOMING_NOISY receiver", t)
         }
         
-        // Reset active selection and active player states on app loading/start
-        _activeIndex.value = -1
-        _isPlayerActive.value = false
-        _isPlaying.value = false
-        
-        if (isInitialized) return
-        isInitialized = true
         // Populate default songs originally
         if (_songs.value.isEmpty()) {
             _songs.value = defaultMockSongs
@@ -332,6 +500,21 @@ object MusicPlayerManager {
                         val posSec = mp.currentPosition / 1000
                         val durSec = _totalDuration.value
                         _currentTime.value = posSec
+                        if (_playbackStatus.value == PlaybackStatus.BUFFERING) {
+                            _playbackStatus.value = PlaybackStatus.PLAYING
+                        }
+                        // A-B loop boundary.
+                        val abEnd = _abLoopEnd.value
+                        val abStart = _abLoopStart.value
+                        if (abEnd != null && abStart != null && posSec >= abEnd) {
+                            try { mp.seekTo(abStart * 1000) } catch (e: Throwable) {}
+                            _currentTime.value = abStart
+                        }
+                        // Persist resume position roughly every 5 seconds.
+                        if (posSec - lastContinueSaveSec >= 5) {
+                            lastContinueSaveSec = posSec
+                            saveContinuePosition()
+                        }
 
                         // Start crossfade when 4 seconds are remaining
                         if (durSec > 5 && posSec >= durSec - 4 && !isCrossfadeTriggeredForCurrent) {
@@ -518,42 +701,42 @@ object MusicPlayerManager {
         val song = getActiveSong() ?: return
         _isPlayerActive.value = true
         _totalDuration.value = song.duration
-        _currentTime.value = 0
-        
-        requestAudioFocus()
+        val resumeSec = pendingResumeSec
+        pendingResumeSec = 0
+        _currentTime.value = resumeSec
+        lastContinueSaveSec = resumeSec
+        clearAbLoop()
+        _playbackError.value = null
+        _playbackStatus.value = if (_isPlaying.value) {
+            PlaybackStatus.BUFFERING
+        } else {
+            PlaybackStatus.PAUSED
+        }
 
-        // Trigger the playback pill notification system
+        requestAudioFocus()
         triggerPlaybackPill(song)
 
         val oldPlayer = mediaPlayer
         isCrossfadeTriggeredForCurrent = false
         mediaPlayer = null
 
-        // Stop any active crossfade quickly and completely
         crossfadeJob?.cancel()
         crossfadeJob = null
         val prevFading = fadingOutPlayer
         if (prevFading != null) {
             try {
-                if (prevFading.isPlaying) {
-                    prevFading.stop()
-                }
+                if (prevFading.isPlaying) prevFading.stop()
                 prevFading.release()
             } catch (e: Throwable) {}
             fadingOutPlayer = null
         }
-
         try {
             releaseAudioEffects()
-        } catch (e: Throwable) {
-            // ignore
-        }
+        } catch (e: Throwable) {}
 
         if (!isAuto && oldPlayer != null) {
             try {
-                if (oldPlayer.isPlaying) {
-                    oldPlayer.stop()
-                }
+                if (oldPlayer.isPlaying) oldPlayer.stop()
                 oldPlayer.release()
             } catch (e: Throwable) {}
         }
@@ -566,35 +749,38 @@ object MusicPlayerManager {
                 try {
                     val resolvedUri = if (uriStr.startsWith("jiosaavn://")) {
                         val encrypted = uriStr.removePrefix("jiosaavn://")
-                        val resolved = withContext(Dispatchers.IO) {
-                            com.example.service.OnlineMusicService.resolveJioSaavnUrl(encrypted)
-                        }
-                        resolved ?: ""
+                        withContext(Dispatchers.IO) {
+                            com.example.service.OnlineMusicService.resolveJioSaavnUrl(
+                                encrypted, _streamQualityKbps.value
+                            )
+                        } ?: ""
                     } else {
                         uriStr
                     }
 
                     if (resolvedUri.isEmpty()) {
-                        Log.e("MusicPlayerManager", "Resolved URL is empty for $uriStr")
-                        try {
-                            android.widget.Toast.makeText(context, "URL resolution failed. Loading fallback...", android.widget.Toast.LENGTH_SHORT).show()
-                        } catch (t: Throwable) {}
-                        val fallbackIdx = (Math.abs(song.title.hashCode()) % 16) + 1
-                        val fallbackUrl = "https://www.soundhelix.com/examples/mp3/SoundHelix-Song-$fallbackIdx.mp3"
-                        playSongWithUrl(context, fallbackUrl, song, oldPlayer, isAuto)
+                        Log.e("MusicPlayerManager", "Stream URL resolution failed for ${song.title}")
+                        handlePlaybackError(
+                            "Couldn't load \"${song.title}\". Check your connection and try again."
+                        )
                         return@launch
                     }
 
                     val newPlayer = MediaPlayer()
                     mediaPlayer = newPlayer
                     newPlayer.apply {
+                        setAudioAttributes(
+                            AudioAttributes.Builder()
+                                .setUsage(AudioAttributes.USAGE_MEDIA)
+                                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                                .build()
+                        )
                         val headers = if (resolvedUri.contains("saavncdn.com")) {
                             mapOf(
                                 "Referer" to "https://www.jiosaavn.com/",
                                 "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
                             )
                         } else null
-
                         if (headers != null) {
                             setDataSource(context, Uri.parse(resolvedUri), headers)
                         } else {
@@ -609,113 +795,79 @@ object MusicPlayerManager {
                                 } catch (e: Throwable) {}
                                 return@setOnPreparedListener
                             }
+                            consecutiveFailures = 0
                             val durationMs = mp.duration
                             if (durationMs > 0) {
                                 _totalDuration.value = durationMs / 1000
-                                // Sync current song metadata duration
-                                scope.launch {
-                                    val currentList = _songs.value.toMutableList()
-                                    val activeIdx = _activeIndex.value
-                                    if (activeIdx in currentList.indices) {
-                                        val currentSong = currentList[activeIdx]
-                                        if (currentSong.duration != durationMs / 1000) {
-                                            currentList[activeIdx] = currentSong.copy(duration = durationMs / 1000)
-                                            _songs.value = currentList
-                                        }
-                                    }
+                                val currentList = _songs.value.toMutableList()
+                                val activeIdx = _activeIndex.value
+                                if (activeIdx in currentList.indices &&
+                                    currentList[activeIdx].duration != durationMs / 1000
+                                ) {
+                                    currentList[activeIdx] =
+                                        currentList[activeIdx].copy(duration = durationMs / 1000)
+                                    _songs.value = currentList
                                 }
+                            }
+                            if (resumeSec > 0 && resumeSec < _totalDuration.value - 5) {
+                                try { mp.seekTo(resumeSec * 1000) } catch (e: Throwable) {}
                             }
                             if (_isPlaying.value) {
                                 mp.start()
+                                _playbackStatus.value = PlaybackStatus.PLAYING
                                 applyPlaybackSpeed(mp)
                                 applyAudioEffects()
+                            } else {
+                                _playbackStatus.value = PlaybackStatus.PAUSED
                             }
-                            // Perform the transition gracefully
                             if (isAuto) {
                                 startCrossfade(oldPlayer, mp)
                             } else {
-                                try { mp.setVolume(_volume.value, _volume.value) } catch (e: Throwable) {}
+                                applyEffectiveVolume()
                             }
+                            triggerServiceUpdate()
+                        }
+                        setOnInfoListener { mp, what, _ ->
+                            if (mp == mediaPlayer) {
+                                when (what) {
+                                    MediaPlayer.MEDIA_INFO_BUFFERING_START ->
+                                        if (_isPlaying.value) {
+                                            _playbackStatus.value = PlaybackStatus.BUFFERING
+                                        }
+                                    MediaPlayer.MEDIA_INFO_BUFFERING_END ->
+                                        if (_isPlaying.value) {
+                                            _playbackStatus.value = PlaybackStatus.PLAYING
+                                        }
+                                }
+                            }
+                            true
                         }
                         setOnCompletionListener { mp ->
                             if (mp == mediaPlayer && !isCrossfadeTriggeredForCurrent) {
+                                saveContinuePosition()
                                 playNextSong(isAuto = true)
                             }
                         }
                         setOnErrorListener { mp, what, extra ->
                             if (mp == mediaPlayer) {
-                                Log.e("MusicPlayerManager", "MediaPlayer error for $resolvedUri: what=$what, extra=$extra.")
-                                if (uriStr != null && !uriStr.startsWith("http") && !uriStr.contains("soundhelix.com") && !uriStr.startsWith("jiosaavn://")) {
-                                    Log.w("MusicPlayerManager", "Local media player error, falling back to online stream...")
-                                    scope.launch(Dispatchers.Main) {
-                                        try {
-                                            android.widget.Toast.makeText(
-                                                context,
-                                                "Streaming \"${song.title}\" from Online Backup...",
-                                                android.widget.Toast.LENGTH_SHORT
-                                            ).show()
-                                        } catch (t: Throwable) {}
-                                        
-                                        val fallbackIdx = (Math.abs(song.title.hashCode()) % 16) + 1
-                                        val fallbackUrl = "https://www.soundhelix.com/examples/mp3/SoundHelix-Song-$fallbackIdx.mp3"
-                                        playSongWithUrl(context, fallbackUrl, song, oldPlayer, isAuto)
-                                    }
-                                } else {
-                                    scope.launch(Dispatchers.Main) {
-                                        try {
-                                            android.widget.Toast.makeText(
-                                                context,
-                                                "Stream connection lost. Advancing track...",
-                                                android.widget.Toast.LENGTH_SHORT
-                                            ).show()
-                                        } catch (t: Throwable) {}
-                                        delay(800)
-                                        if (mp == mediaPlayer) {
-                                            playNextSong(isAuto = true)
-                                        }
-                                    }
-                                }
+                                Log.e(
+                                    "MusicPlayerManager",
+                                    "MediaPlayer error for ${song.title}: what=$what, extra=$extra"
+                                )
+                                handlePlaybackError(
+                                    "Playback of \"${song.title}\" failed. " +
+                                        "Check your connection and try again."
+                                )
                             }
                             true
                         }
                         prepareAsync()
                     }
                 } catch (e: Throwable) {
-                    Log.e("MusicPlayerManager", "Error preparing MediaPlayer for $uriStr", e)
-                    if (uriStr != null && !uriStr.startsWith("http") && !uriStr.contains("soundhelix.com") && !uriStr.startsWith("jiosaavn://")) {
-                        Log.w("MusicPlayerManager", "Exception setting up local file, falling back to online stream...")
-                        try {
-                            android.widget.Toast.makeText(
-                                context,
-                                "Streaming \"${song.title}\" from Online Backup...",
-                                android.widget.Toast.LENGTH_SHORT
-                            ).show()
-                        } catch (t: Throwable) {}
-                        
-                        val fallbackIdx = (Math.abs(song.title.hashCode()) % 16) + 1
-                        val fallbackUrl = "https://www.soundhelix.com/examples/mp3/SoundHelix-Song-$fallbackIdx.mp3"
-                        playSongWithUrl(context, fallbackUrl, song, oldPlayer, isAuto)
-                    } else {
-                        mediaPlayer = null
-                        try {
-                            oldPlayer?.stop()
-                            oldPlayer?.release()
-                        } catch (ex: Throwable) {}
-                        // Automatically transition to the next song if setup fails, to prevent a hard lock
-                        scope.launch(Dispatchers.Main) {
-                            try {
-                                android.widget.Toast.makeText(
-                                    context,
-                                    "Playback setup failed. Loading next track...",
-                                    android.widget.Toast.LENGTH_SHORT
-                                ).show()
-                            } catch (t: Throwable) {}
-                            delay(1200)
-                            if (mediaPlayer == null) {
-                                playNextSong(isAuto = true)
-                            }
-                        }
-                    }
+                    Log.e("MusicPlayerManager", "Error preparing MediaPlayer for ${song.title}", e)
+                    handlePlaybackError(
+                        "Playback of \"${song.title}\" failed. Check your connection and try again."
+                    )
                 }
             }
         } else {
@@ -723,12 +875,14 @@ object MusicPlayerManager {
                 oldPlayer?.stop()
                 oldPlayer?.release()
             } catch (ex: Throwable) {}
+            _playbackStatus.value = if (_isPlaying.value) {
+                PlaybackStatus.PLAYING
+            } else {
+                PlaybackStatus.PAUSED
+            }
         }
 
-        // Add to recently played list (original song log)
         addToRecentlyPlayed(song)
-
-        // Sync to service notification
         triggerServiceUpdate()
     }
 
@@ -737,103 +891,8 @@ object MusicPlayerManager {
         // Remove duplicate to bubble up to head
         currentLogs.removeAll { it.title == song.title && it.artist == song.artist }
         currentLogs.add(0, song)
-        _recentlyPlayed.value = currentLogs.take(10) // Limit to 10 entries
-    }
-
-    private fun playSongWithUrl(
-        context: Context,
-        url: String,
-        song: Song,
-        oldPlayer: MediaPlayer?,
-        isAuto: Boolean
-    ) {
-        try {
-            // Clean up old active player
-            val currentMp = mediaPlayer
-            if (currentMp != null) {
-                try {
-                    currentMp.stop()
-                    currentMp.release()
-                } catch (t: Throwable) {}
-            }
-            
-            val newPlayer = MediaPlayer()
-            mediaPlayer = newPlayer
-            newPlayer.apply {
-                val headers = if (url.contains("saavncdn.com")) {
-                    mapOf(
-                        "Referer" to "https://www.jiosaavn.com/",
-                        "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
-                    )
-                } else null
-
-                if (headers != null) {
-                    setDataSource(context, Uri.parse(url), headers)
-                } else {
-                    setDataSource(context, Uri.parse(url))
-                }
-
-                setOnPreparedListener { mp ->
-                    if (mp != mediaPlayer) {
-                        try {
-                            mp.stop()
-                            mp.release()
-                        } catch (e: Throwable) {}
-                        return@setOnPreparedListener
-                    }
-                    val durationMs = mp.duration
-                    if (durationMs > 0) {
-                        _totalDuration.value = durationMs / 1000
-                    }
-                    if (_isPlaying.value) {
-                        mp.start()
-                        applyPlaybackSpeed(mp)
-                        applyAudioEffects()
-                    }
-                    if (isAuto) {
-                        startCrossfade(oldPlayer, mp)
-                    } else {
-                        try { mp.setVolume(_volume.value, _volume.value) } catch (e: Throwable) {}
-                    }
-                }
-                setOnCompletionListener { mp ->
-                    if (mp == mediaPlayer && !isCrossfadeTriggeredForCurrent) {
-                        playNextSong(isAuto = true)
-                    }
-                }
-                setOnErrorListener { mp, what, extra ->
-                    if (mp == mediaPlayer) {
-                        Log.e("MusicPlayerManager", "Fallback stream error for $url: what=$what, extra=$extra")
-                        scope.launch(Dispatchers.Main) {
-                            try {
-                                android.widget.Toast.makeText(
-                                    context,
-                                    "Fallback stream error. Advancing...",
-                                    android.widget.Toast.LENGTH_SHORT
-                                ).show()
-                            } catch (t: Throwable) {}
-                            delay(800)
-                            if (mp == mediaPlayer) {
-                                playNextSong(isAuto = true)
-                            }
-                        }
-                    }
-                    true
-                }
-                prepareAsync()
-            }
-        } catch (e: Throwable) {
-            mediaPlayer = null
-            Log.e("MusicPlayerManager", "Fail to play fallback stream URL $url", e)
-            try {
-                oldPlayer?.stop()
-                oldPlayer?.release()
-            } catch (ex: Throwable) {}
-            scope.launch {
-                delay(1200)
-                playNextSong(isAuto = true)
-            }
-        }
+        _recentlyPlayed.value = currentLogs.take(20)
+        appContext?.let { PlaybackStore.saveRecentlyPlayed(it, _recentlyPlayed.value) }
     }
 
     private fun requestAudioFocus(): Boolean {
@@ -886,10 +945,15 @@ object MusicPlayerManager {
     }
 
     fun setPlaying(playing: Boolean) {
+        if (playing && _playbackStatus.value == PlaybackStatus.ERROR) {
+            retryPlayback()
+            return
+        }
         _isPlaying.value = playing
         try {
             val mp = mediaPlayer
             if (playing) {
+                resumeOnFocusGain = false
                 requestAudioFocus()
                 if (mp == null) {
                     if (_activeIndex.value == -1 && _songs.value.isNotEmpty()) {
@@ -899,13 +963,19 @@ object MusicPlayerManager {
                     playActiveSong()
                 } else {
                     mp.start()
+                    _playbackStatus.value = PlaybackStatus.PLAYING
                     applyAudioEffects()
                 }
             } else {
-                abandonAudioFocus()
+                // User-initiated pause: no auto-resume, remember the spot.
+                resumeOnFocusGain = false
                 if (mp?.isPlaying == true) {
                     mp.pause()
                 }
+                if (_playbackStatus.value != PlaybackStatus.ERROR) {
+                    _playbackStatus.value = PlaybackStatus.PAUSED
+                }
+                saveContinuePosition()
             }
         } catch (e: Throwable) {
             Log.e("MusicPlayerManager", "Error handling play state change", e)
@@ -975,6 +1045,12 @@ object MusicPlayerManager {
     fun playPrevSong(isAuto: Boolean = false) {
         val list = _songs.value
         if (list.isEmpty()) return
+
+        if (!isAuto && _currentTime.value > 3 && getActiveSong() != null) {
+            setCurrentTime(0)
+            if (!_isPlaying.value) setPlaying(true)
+            return
+        }
 
         if (_activeIndex.value < 0) {
             _activeIndex.value = 0
@@ -1048,6 +1124,8 @@ object MusicPlayerManager {
             // ignore
         }
 
+        triggerServiceUpdate()
+
         // Proactively trigger the transitional crossfade if they seek into the last 4 seconds,
         // rather than waiting up to 500ms for the playback tick loop.
         val durSec = _totalDuration.value
@@ -1088,6 +1166,13 @@ object MusicPlayerManager {
     }
 
     fun closePlayer() {
+        saveContinuePosition()
+        abandonAudioFocus()
+        resumeOnFocusGain = false
+        isDucked = false
+        clearAbLoop()
+        _playbackError.value = null
+        _playbackStatus.value = PlaybackStatus.IDLE
         _queue.value = emptyList()
         _isPlaying.value = false
         _isPlayerActive.value = false
@@ -1177,7 +1262,8 @@ object MusicPlayerManager {
      * Unified object-based song selection playback handler.
      * Matches the song against current queue, registers external streams, and manages active index safely.
      */
-    fun playSong(song: Song) {
+    fun playSong(song: Song, resumeAtSec: Int = 0) {
+        pendingResumeSec = resumeAtSec.coerceAtLeast(0)
         val currentSongsList = _songs.value.toMutableList()
         // 1. First search by exact ID match
         var matchIndex = currentSongsList.indexOfFirst { it.id == song.id }

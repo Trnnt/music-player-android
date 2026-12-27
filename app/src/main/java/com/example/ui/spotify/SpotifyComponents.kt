@@ -57,7 +57,7 @@ import java.util.Calendar
  *  identically on Home, Search, Library, playlist and artist pages. */
 class SongActions(
     val onPlay: (Song) -> Unit,
-    val onPlayContext: (List<Song>, Int, Boolean) -> Unit,
+    val onPlayContext: (List<Song>, Int, Boolean, String) -> Unit,
     val onMenu: (Song) -> Unit,
     val onToggleLike: (Song) -> Unit,
     val isLiked: (Song) -> Boolean,
@@ -510,5 +510,85 @@ fun DownloadBadge(state: String?) {
             tint = theme.textSecondary,
             modifier = Modifier.size(22.dp)
         )
+    }
+}
+
+/**
+ * Professional slim slider: 4dp track, 14dp round thumb, generous touch
+ * target. Replaces the Material3 default slider, whose tall pill thumb and
+ * thick track made Now Playing look broken in the user's screenshot.
+ */
+@androidx.compose.runtime.Composable
+fun SlimSlider(
+    value: Float,
+    valueRange: ClosedFloatingPointRange<Float>,
+    onValueChange: (Float) -> Unit,
+    onValueChangeFinished: () -> Unit = {},
+    activeColor: Color,
+    inactiveColor: Color,
+    thumbColor: Color = activeColor,
+    contentDescription: String,
+    modifier: Modifier = Modifier
+) {
+    var widthPx by androidx.compose.runtime.remember {
+        androidx.compose.runtime.mutableFloatStateOf(1f)
+    }
+    val span = (valueRange.endInclusive - valueRange.start).coerceAtLeast(0.0001f)
+    val fraction = ((value - valueRange.start) / span).coerceIn(0f, 1f)
+
+    fun valueAt(x: Float): Float =
+        valueRange.start + (x / widthPx).coerceIn(0f, 1f) * span
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(32.dp)
+            .semantics { this.contentDescription = contentDescription }
+            .androidx.compose.ui.layout.onSizeChanged { widthPx = it.width.toFloat() }
+            .androidx.compose.ui.input.pointer.pointerInput(valueRange) {
+                androidx.compose.foundation.gestures.detectTapGestures { offset ->
+                    onValueChange(valueAt(offset.x))
+                    onValueChangeFinished()
+                }
+            }
+            .androidx.compose.ui.input.pointer.pointerInput(valueRange) {
+                androidx.compose.foundation.gestures.detectHorizontalDragGestures(
+                    onDragStart = { offset -> onValueChange(valueAt(offset.x)) },
+                    onDragEnd = { onValueChangeFinished() },
+                    onHorizontalDrag = { change, _ ->
+                        change.consume()
+                        onValueChange(valueAt(change.position.x))
+                    }
+                )
+            },
+        contentAlignment = Alignment.CenterStart
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(4.dp)
+                .clip(RoundedCornerShape(2.dp))
+                .background(inactiveColor)
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxWidth(fraction)
+                .height(4.dp)
+                .clip(RoundedCornerShape(2.dp))
+                .background(activeColor)
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxWidth(fraction)
+                .height(32.dp),
+            contentAlignment = Alignment.CenterEnd
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(14.dp)
+                    .clip(CircleShape)
+                    .background(thumbColor)
+            )
+        }
     }
 }

@@ -76,6 +76,13 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
     val queue = MusicPlayerManager.queue
     val repeatMode = MusicPlayerManager.repeatMode
     val playbackSpeed = MusicPlayerManager.playbackSpeed
+    val playbackStatus = MusicPlayerManager.playbackStatus
+    val playbackError = MusicPlayerManager.playbackError
+    val contextLabel = MusicPlayerManager.contextLabel
+    val continueListening = MusicPlayerManager.continueListening
+    val abLoopStart = MusicPlayerManager.abLoopStart
+    val abLoopEnd = MusicPlayerManager.abLoopEnd
+    val streamQualityKbps = MusicPlayerManager.streamQualityKbps
 
     // Download states flow
     private val _downloadStates = MutableStateFlow<Map<Int, String>>(emptyMap())
@@ -156,6 +163,27 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
     private val _isOnlineSearching = MutableStateFlow(false)
     val isOnlineSearching = _isOnlineSearching.asStateFlow()
 
+    private val _trendingSongs = MutableStateFlow<List<Song>>(emptyList())
+    val trendingSongs = _trendingSongs.asStateFlow()
+
+    private val _isTrendingLoading = MutableStateFlow(false)
+    val isTrendingLoading = _isTrendingLoading.asStateFlow()
+
+    fun fetchTrending() {
+        if (_isTrendingLoading.value) return
+        _isTrendingLoading.value = true
+        viewModelScope.launch {
+            try {
+                _trendingSongs.value =
+                    OnlineMusicService.searchSongs("trending songs").take(10)
+            } catch (t: Throwable) {
+                Log.e("MusicPlayerVM", "Trending fetch failed", t)
+            } finally {
+                _isTrendingLoading.value = false
+            }
+        }
+    }
+
     private var searchJob: Job? = null
 
     init {
@@ -173,6 +201,7 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
         
         checkAndLoadSongs(application)
         fetchGeminiMoodSuggestions()
+        fetchTrending()
 
         // Observe search query to fetch matching streams from online music API
         viewModelScope.launch {
@@ -599,6 +628,18 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
         syncStateToCloud()
     }
 
+    fun resumeSong(song: Song, positionSec: Int) {
+        MusicPlayerManager.setContextLabel("Continue listening")
+        MusicPlayerManager.playSong(song, resumeAtSec = positionSec)
+        syncStateToCloud()
+    }
+
+    fun playNextInQueue(song: Song) = MusicPlayerManager.playNextInQueue(song)
+    fun seekBy(deltaSec: Int) = MusicPlayerManager.seekBy(deltaSec)
+    fun cycleAbLoop() = MusicPlayerManager.cycleAbLoop()
+    fun retryPlayback() = MusicPlayerManager.retryPlayback()
+    fun setStreamQuality(kbps: Int) = MusicPlayerManager.setStreamQuality(kbps)
+
     fun togglePlay() {
         MusicPlayerManager.togglePlay()
         syncStateToCloud()
@@ -809,8 +850,14 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
     fun setPlaybackSpeed(speed: Float) = MusicPlayerManager.setPlaybackSpeed(speed)
 
     /** Play a playlist/album/artist context: first track now, the rest become Up Next. */
-    fun playContext(contextSongs: List<Song>, startIndex: Int = 0, shuffle: Boolean = false) {
+    fun playContext(
+        contextSongs: List<Song>,
+        startIndex: Int = 0,
+        shuffle: Boolean = false,
+        label: String = "MuZik"
+    ) {
         if (contextSongs.isEmpty()) return
+        MusicPlayerManager.setContextLabel(label)
         val ordered = if (shuffle) contextSongs.shuffled() else contextSongs
         val start = if (shuffle) 0 else startIndex.coerceIn(ordered.indices)
         val head = ordered[start]

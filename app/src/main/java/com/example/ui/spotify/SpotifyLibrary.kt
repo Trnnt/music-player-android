@@ -387,7 +387,7 @@ fun SpotifyLibraryScreen(
                         },
                         onClick = {
                             if (downloadedSongs.isNotEmpty()) {
-                                actions.onPlayContext(downloadedSongs, 0, false)
+                                actions.onPlayContext(downloadedSongs, 0, false, "Downloaded")
                             }
                         }
                     )
@@ -473,7 +473,7 @@ fun SpotifyPlaylistScreen(
         SongActions(
             onPlay = { song ->
                 val index = songs.indexOf(song)
-                if (index >= 0) actions.onPlayContext(songs, index, false) else actions.onPlay(song)
+                if (index >= 0) actions.onPlayContext(songs, index, false, title) else actions.onPlay(song)
             },
             onPlayContext = actions.onPlayContext,
             onMenu = onSongMenu,
@@ -550,7 +550,7 @@ fun SpotifyPlaylistScreen(
                     }
                     Spacer(Modifier.weight(1f))
                     IconButton(
-                        onClick = { if (songs.isNotEmpty()) actions.onPlayContext(songs, 0, true) },
+                        onClick = { if (songs.isNotEmpty()) actions.onPlayContext(songs, 0, true, title) },
                         modifier = Modifier.size(48.dp)
                     ) {
                         Icon(Icons.Rounded.Shuffle, contentDescription = "Shuffle play", tint = theme.primary, modifier = Modifier.size(28.dp))
@@ -561,7 +561,7 @@ fun SpotifyPlaylistScreen(
                             if (actions.isPlaying && songs.any { actions.isActive(it) }) {
                                 actions.onTogglePlay()
                             } else if (songs.isNotEmpty()) {
-                                actions.onPlayContext(songs, 0, false)
+                                actions.onPlayContext(songs, 0, false, title)
                             }
                         }
                     )
@@ -677,7 +677,7 @@ fun SpotifyArtistScreen(
                     }
                     Spacer(Modifier.weight(1f))
                     IconButton(
-                        onClick = { if (songs.isNotEmpty()) actions.onPlayContext(songs, 0, true) },
+                        onClick = { if (songs.isNotEmpty()) actions.onPlayContext(songs, 0, true, artist) },
                         modifier = Modifier.size(48.dp)
                     ) {
                         Icon(Icons.Rounded.Shuffle, contentDescription = "Shuffle play artist", tint = theme.primary, modifier = Modifier.size(28.dp))
@@ -688,7 +688,7 @@ fun SpotifyArtistScreen(
                             if (actions.isPlaying && songs.any { actions.isActive(it) }) {
                                 actions.onTogglePlay()
                             } else if (songs.isNotEmpty()) {
-                                actions.onPlayContext(songs, 0, false)
+                                actions.onPlayContext(songs, 0, false, artist)
                             }
                         }
                     )
@@ -703,7 +703,7 @@ fun SpotifyArtistScreen(
                 actions = actions,
                 onClick = {
                     val index = songs.indexOf(song)
-                    if (index >= 0) actions.onPlayContext(songs, index, false)
+                    if (index >= 0) actions.onPlayContext(songs, index, false, artist)
                 }
             )
         }
@@ -801,7 +801,7 @@ fun SpotifyAlbumScreen(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Spacer(Modifier.weight(1f))
                     IconButton(
-                        onClick = { if (songs.isNotEmpty()) actions.onPlayContext(songs, 0, true) },
+                        onClick = { if (songs.isNotEmpty()) actions.onPlayContext(songs, 0, true, album) },
                         modifier = Modifier.size(48.dp)
                     ) {
                         Icon(Icons.Rounded.Shuffle, contentDescription = "Shuffle play album", tint = theme.primary, modifier = Modifier.size(28.dp))
@@ -812,7 +812,7 @@ fun SpotifyAlbumScreen(
                             if (actions.isPlaying && songs.any { actions.isActive(it) }) {
                                 actions.onTogglePlay()
                             } else if (songs.isNotEmpty()) {
-                                actions.onPlayContext(songs, 0, false)
+                                actions.onPlayContext(songs, 0, false, album)
                             }
                         }
                     )
@@ -827,7 +827,7 @@ fun SpotifyAlbumScreen(
                 subtitle = artist,
                 onClick = {
                     val index = songs.indexOf(song)
-                    if (index >= 0) actions.onPlayContext(songs, index, false)
+                    if (index >= 0) actions.onPlayContext(songs, index, false, album)
                 }
             )
         }
@@ -864,6 +864,8 @@ fun SpotifyProfileScreen(
     onOpenSleepTimer: () -> Unit,
     onOpenVoice: () -> Unit,
     onOpenGreatSage: () -> Unit,
+    streamQualityKbps: Int = 320,
+    onSetStreamQuality: (Int) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val theme = LocalPlayerTheme.current
@@ -977,6 +979,48 @@ fun SpotifyProfileScreen(
                 label = "Great Sage analyzer",
                 onClick = onOpenGreatSage
             )
+        }
+        item {
+            Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp)) {
+                Text(
+                    "Online streaming quality",
+                    color = theme.textPrimary,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    "Applies to online songs from the next track you play. " +
+                        "Higher quality uses more data.",
+                    color = theme.textSecondary,
+                    fontSize = 13.sp
+                )
+                Spacer(Modifier.height(12.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(96 to "Data saver · 96k", 160 to "Normal · 160k", 320 to "High · 320k")
+                        .forEach { (kbps, label) ->
+                            val selected = streamQualityKbps == kbps
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(20.dp))
+                                    .background(
+                                        if (selected) theme.primary else theme.surface
+                                    )
+                                    .clickable { onSetStreamQuality(kbps) }
+                                    .semantics {
+                                        contentDescription = "Streaming quality $label"
+                                    }
+                                    .padding(horizontal = 14.dp, vertical = 10.dp)
+                            ) {
+                                Text(
+                                    label,
+                                    color = if (selected) Color.Black else theme.textPrimary,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                }
+            }
         }
         item {
             Row(

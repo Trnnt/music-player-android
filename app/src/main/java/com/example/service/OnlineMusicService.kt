@@ -167,10 +167,11 @@ object OnlineMusicService {
         }
     }
 
-    suspend fun resolveJioSaavnUrl(encryptedUrl: String): String? = withContext(Dispatchers.IO) {
+    suspend fun resolveJioSaavnUrl(encryptedUrl: String, bitrateKbps: Int = 320): String? = withContext(Dispatchers.IO) {
+        val bitrate = if (bitrateKbps in listOf(96, 160, 320)) bitrateKbps else 320
         try {
             val encodedUrl = URLEncoder.encode(encryptedUrl, "UTF-8")
-            val url = "https://www.jiosaavn.com/api.php?__call=song.generateAuthToken&url=$encodedUrl&bitrate=320&api_version=4&_format=json&ctx=web6dot0&_marker=0"
+            val url = "https://www.jiosaavn.com/api.php?__call=song.generateAuthToken&url=$encodedUrl&bitrate=$bitrate&api_version=4&_format=json&ctx=web6dot0&_marker=0"
             
             val request = Request.Builder()
                 .url(url)

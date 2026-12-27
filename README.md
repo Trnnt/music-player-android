@@ -159,3 +159,21 @@ The repository implements a secure build-on-push workflow (`.github/workflows/bu
 2. Resolves dependencies utilizing GitHub Cache to minimize execution duration.
 3. Obfuscates the release build using the R8 optimizer and signs it using environment-injected keystores.
 4. Generates a signed, production-ready APK and uploads it to GitHub Releases with a unique commit-SHA tag.
+
+## v1.1 — Professional overhaul (2026-12-27)
+
+- **Fixed the messy Now Playing screen**: fully opaque full-screen surface (no Home
+  bleed-through), slim professional seek/volume sliders (no tall Material thumb or
+  giant green volume bar), clean header showing where playback started from.
+- **New ways to play**: swipe artwork for next/previous, double-tap artwork sides
+  for -10s/+10s, A-B loop, Play Next + Smart Queue, previous restarts the track
+  when you're more than 3s in.
+- **Continue Listening** on Home with real resume positions (persisted), plus
+  Quick Picks and live Trending Online sections.
+- **Online player**: buffering indicator, honest error state with Retry/Skip
+  (a failed stream never silently plays a different song), limited auto-skip,
+  stream quality selector (96/160/320 kbps) in Profile settings.
+- **Smart background player**: MediaSession for lock-screen/headset/Bluetooth
+  controls, real artwork in the notification, audio-focus ducking for short
+  prompts, pause-and-resume for calls, pause on headphone unplug, keeps playing
+  when the app is swiped away.
