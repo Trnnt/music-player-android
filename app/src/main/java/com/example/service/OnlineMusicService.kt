@@ -62,11 +62,15 @@ object OnlineMusicService {
         }
     }
 
-    private suspend fun searchSingleQuery(query: String, limit: Int): List<Song> = withContext(Dispatchers.IO) {
+    private suspend fun searchSingleQuery(
+        query: String,
+        limit: Int,
+        page: Int = 1
+    ): List<Song> = withContext(Dispatchers.IO) {
         if (query.isBlank()) return@withContext emptyList()
         try {
             val encodedQuery = URLEncoder.encode(query, "UTF-8")
-            val url = "https://www.jiosaavn.com/api.php?__call=search.getResults&p=1&n=$limit&q=$encodedQuery&_format=json&_marker=0&api_version=4&ctx=web6dot0"
+            val url = "https://www.jiosaavn.com/api.php?__call=search.getResults&p=$page&n=$limit&q=$encodedQuery&_format=json&_marker=0&api_version=4&ctx=web6dot0"
             
             val request = Request.Builder()
                 .url(url)
@@ -165,6 +169,76 @@ object OnlineMusicService {
             Log.e(TAG, "Exception during single query search ($query): ${e.message}", e)
             return@withContext emptyList()
         }
+    }
+
+    // ------------------------------------------------------------------
+    // Artist collections: every song we can find for one artist, ranked
+    // so true matches come first. Cached for the session so reopening an
+    // artist page is instant.
+    // ------------------------------------------------------------------
+
+    private val artistCache = mutableMapOf<String, List<Song>>()
+
+    fun cachedArtistSongs(artist: String): List<Song>? =
+        artistCache[artist.trim().lowercase()]
+
+    /** Every song fetched for any artist this session (album pages use it). */
+    fun allCachedArtistSongs(): List<Song> =
+        artistCache.values.flatten()
+            .distinctBy { it.title.lowercase() + "|" + it.artist.lowercase() }
+
+    private fun normalizeArtist(name: String): String =
+        name.lowercase()
+            .replace(Regex("[^a-z0-9 ]"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+
+    /** 0 = exact artist, 1 = collaborator/featuring, 2 = partial, -1 = no match. */
+    fun artistMatchRank(songArtist: String, target: String): Int {
+        val songNorm = normalizeArtist(songArtist)
+        val targetNorm = normalizeArtist(target)
+        if (songNorm.isEmpty() || targetNorm.isEmpty()) return -1
+        if (songNorm == targetNorm) return 0
+        val collaborators = songArtist
+            .split(Regex("[,/&]|\\bfeat\\.?\\b|\\bft\\.?\\b|\\bwith\\b", RegexOption.IGNORE_CASE))
+            .map { normalizeArtist(it) }
+            .filter { it.isNotEmpty() }
+        if (collaborators.contains(targetNorm)) return 1
+        if (songNorm.contains(targetNorm) || targetNorm.contains(songNorm)) return 2
+        return -1
+    }
+
+    /**
+     * Fetches the artist's full available collection: several result pages
+     * for the artist name, filtered to real artist matches (featuring and
+     * collaboration credits included), deduped and ranked exact-first.
+     */
+    suspend fun fetchArtistSongs(artist: String): List<Song> {
+        val key = artist.trim().lowercase()
+        artistCache[key]?.let { return it }
+        if (artist.isBlank()) return emptyList()
+        val fetched = try {
+            withContext(Dispatchers.IO) {
+                val pages = listOf(
+                    async { searchSingleQuery(artist, 25, page = 1) },
+                    async { searchSingleQuery(artist, 25, page = 2) },
+                    async { searchSingleQuery(artist, 25, page = 3) },
+                    async { searchSingleQuery("$artist hits", 15, page = 1) }
+                )
+                pages.flatMap { it.await() }
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Artist fetch failed for $artist: ${e.message}", e)
+            emptyList()
+        }
+        val ranked = fetched
+            .mapIndexed { index, song -> Triple(artistMatchRank(song.artist, artist), index, song) }
+            .filter { it.first >= 0 }
+            .sortedWith(compareBy({ it.first }, { it.second }))
+            .map { it.third }
+            .distinctBy { it.title.lowercase() + "|" + it.artist.lowercase() }
+        if (ranked.isNotEmpty()) artistCache[key] = ranked
+        return ranked
     }
 
     suspend fun resolveJioSaavnUrl(encryptedUrl: String, bitrateKbps: Int = 320): String? = withContext(Dispatchers.IO) {

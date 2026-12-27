@@ -1,0 +1,136 @@
+# MuZik — Product Direction
+
+MuZik (Great Sage Audio) is a personal Android music player. This document is
+the product compass: how MuZik differs from the big players, what we build
+next, and how reference material gets analysed before it influences the app.
+Maintained by Muse as project lead, directed by Nishant.
+
+## The landscape (research, Dec 2026)
+
+Catalog size no longer differentiates music players — every major service has
+essentially every song. What actually separates them:
+
+| Player | Real differentiator | Weakness MuZik can exploit |
+| --- | --- | --- |
+| Spotify | Discovery & personalization (Daylist, Blend, Jam, AI DJ, Connect), Canvas looping videos | Cluttered UI, features gated by region/plan (Canvas unavailable in India, artist-upload only), algorithm feels generic |
+| Apple Music | Lossless/spatial audio, clean album-first UI, synced lyrics & karaoke | Closed ecosystem, discovery weaker, little personality |
+| YouTube Music | Video catalog — remixes, live versions, covers | Messy library, ads, inconsistent audio quality |
+
+Lesson: **identity, motion, and how the player feels** are the battleground —
+not the catalog. A small player wins by being personal and opinionated.
+
+## MuZik's differentiation pillars
+
+1. **Living Canvas background** — Now Playing is alive: a real per-track
+   canvas video loops behind the controls when a track has one; when it
+   doesn't (the common case today), the artwork itself moves — blurred,
+   slow Ken Burns pan/zoom, with a color glow that pulses with the music.
+   Unlike Spotify Canvas, it works for every track, in every region, with no
+   artist upload required. (v1.2)
+2. **Great Sage intelligence** — the mood engine (Gemini + habit tracking),
+   voice commands, and **Sage Insight**: honest notes computed from your real
+   listening history ("you usually play this in the evening", "Chill is your
+   most-played mood"). No fake AI text — if there's no data, it says so. (v1.2)
+3. **Pro playback controls** — gesture playback (swipe tracks, double-tap
+   ±10s), A-B loop, speed control, smart queue with Play Next, Continue
+   Listening with resume positions, stream-quality choice, equalizer/DSP.
+   Things the big players bury or don't offer at all.
+4. **Clean, hidden-tools UI** — the player shows only artwork, title, seek,
+   transport, and one **Sage Tools** button. Everything else lives in a
+   labelled bottom sheet. Professional first, powerful second. (v1.2)
+5. **MuZik visual identity** — vinyl and arc-carousel player visuals, themes,
+   dynamic notch pill. Ours, not a clone: Spotify-style layout familiarity
+   without Spotify branding or assets.
+
+## Roadmap
+
+**Now (shipped)**
+- v1.1: opaque professional Now Playing, gesture playback, A-B loop, Play
+  Next, Continue Listening, online buffering/error handling + quality
+  setting, MediaSession/lock-screen controls, smart audio focus.
+- v1.2: Sage Tools sheet (secondary controls hidden), Living Canvas
+  background (video-ready + living artwork), Sage Insight, this document.
+  Artist/album pages rebuilt after the first user reference: full-bleed
+  Living hero, Popular ranked list, Albums collection, All songs, full
+  online collection fetch per artist, Artists section pinned in search.
+
+**Next (candidates, in rough priority order)**
+- Per-track canvas sources: let the user attach a short video/GIF to any
+  track (gallery picker), stored locally — "your Canvas, your rules".
+- Synced lyrics view (Apple-style) where a lyrics source is available.
+- Sage DJ: a one-tap session that sequences the queue by mood + day-part
+  habits and explains each pick with Sage Insight lines.
+- Home that changes by time of day (Daylist-style, but computed on-device
+  from habits, no account needed).
+- Listening stats page (top tracks/moods/day-parts) from habit data.
+
+**Later / explore**
+- Blend-style shared playlists, listening together (needs backend).
+- Lossless/local-file focus: folder library, gapless local playback.
+- Wear OS / Android Auto surfaces.
+
+## Reference analysis
+
+Nishant sends references (screenshots, videos, apps, links). Each one gets
+analysed here before anything is built from it — we adopt ideas, never copy
+assets, branding, or exact layouts.
+
+### Template (copy per reference)
+
+```
+### Reference: <name / source / date>
+- What it is: <app/screen/feature, link or screenshot description>
+- Layout: <structure, hierarchy, spacing, what's above the fold>
+- Motion: <animations, transitions, gestures, timing feel>
+- Feature: <what it does for the listener>
+- Why it works: <the underlying principle, not the surface>
+- Adopt: <what MuZik should take, adapted to our identity>
+- Adapt: <what needs changing to fit MuZik / our data / our stack>
+- Reject: <what we deliberately won't do, and why>
+- Effort / risk: <S/M/L, dependencies, performance or licensing concerns>
+- Decision: <build now / roadmap / skip — and resulting version>
+```
+
+### References analysed
+
+### Reference: Apple Music / Spotify / YouTube Music artist pages (ZAYN comparison, 2026-12-27)
+- What it is: Side-by-side artist pages — full-bleed hero artist photo with
+  gradient, big artist name, follow/subscribe + shuffle/play, "Popular/Top
+  songs" ranked list, latest-release card (Apple), tabs (YouTube Music).
+  Nishant: selecting a singer/album should show that artist's full
+  collection; searching an artist's name should show all their songs; an
+  artist list should exist.
+- Layout: Hero photo dominates the top third; name overlaid bottom-left;
+  actions directly under; ranked songs; albums as cards; everything else
+  below the fold.
+- Motion: Static hero in all three; Spotify adds Canvas only in the player.
+- Feature: One page = the artist's whole world: play, follow, top tracks,
+  discography.
+- Why it works: The artist feels like a place, not a filter result; the
+  ranked list answers "where do I start?" instantly.
+- Adopt: Full-bleed hero + gradient, big name, Follow + shuffle + big play,
+  Popular ranked list, Albums collection row, All songs list, album page
+  with the same hero treatment, Artists section at the top of search with
+  exact-name match pinned first.
+- Adapt: Hero gets MuZik's slow Living motion instead of a static photo;
+  subtitle shows real counts only (songs/albums in MuZik) plus a Sage mood
+  tag when habit data actually knows the tracks; full collection is fetched
+  online per artist (featuring/collab credits included) and cached for the
+  session, merged with local library songs.
+- Reject: Monthly-listener/follower counts and play counts (we have no real
+  source — no fake numbers), Concerts/Shop/Merch tabs (can't fulfil),
+  subscribe/bell mechanics.
+- Effort / risk: M. Online fetch depends on catalog search quality; matching
+  is ranked exact → collaborator → partial to avoid wrong-artist pollution.
+- Decision: Build now — shipped in v1.2.
+
+## Working agreements
+
+- Every release: push to `main`, GitHub Actions builds the APK, APK delivered
+  in chat. No Android Studio needed.
+- No fake functionality: every button works, every insight line is computed
+  from real data, empty states are honest.
+- Visual bar: no overlapping text, no bleed-through, slim professional
+  controls, readable at a glance. On-device screenshot from Nishant is the
+  final visual proof for each release.
+- Existing features are preserved unless Nishant says otherwise.

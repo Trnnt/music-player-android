@@ -82,6 +82,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.MusicPlayerManager
+import com.example.service.OnlineMusicService
 import com.example.data.PlaylistStore
 import com.example.data.Song
 import com.example.data.UserHabitTracker
@@ -611,8 +612,13 @@ fun MainScreen(
                                     likedSnapshots, playlists
                                 ) {
                                     (songsList + onlineResults + recentlyPlayed +
-                                        likedSnapshots + playlists.flatMap { it.songs })
-                                        .filter { it.artist.equals(dest.name, ignoreCase = true) }
+                                        likedSnapshots + playlists.flatMap { it.songs } +
+                                        OnlineMusicService.allCachedArtistSongs())
+                                        .filter {
+                                            OnlineMusicService.artistMatchRank(
+                                                it.artist, dest.name
+                                            ) >= 0
+                                        }
                                         .distinctBy {
                                             it.title.lowercase() + "|" + it.artist.lowercase()
                                         }
@@ -642,7 +648,8 @@ fun MainScreen(
                                     likedSnapshots, playlists
                                 ) {
                                     (songsList + onlineResults + recentlyPlayed +
-                                        likedSnapshots + playlists.flatMap { it.songs })
+                                        likedSnapshots + playlists.flatMap { it.songs } +
+                                        OnlineMusicService.allCachedArtistSongs())
                                         .filter { it.album.equals(dest.name, ignoreCase = true) }
                                         .distinctBy {
                                             it.title.lowercase() + "|" + it.artist.lowercase()
@@ -872,6 +879,7 @@ fun MainScreen(
                                 }
                                 PlaylistStore.saveFollowedArtists(context, followedArtists)
                             },
+                            recentlyPlayed = recentlyPlayed,
                             allSongs = songsList,
                             activeIndex = activeIndex,
                             onArcSelect = { index -> viewModel.setActiveIndex(index) }

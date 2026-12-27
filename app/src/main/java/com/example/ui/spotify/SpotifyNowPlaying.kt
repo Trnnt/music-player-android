@@ -1,5 +1,14 @@
 package com.example.ui.spotify
 
+import android.graphics.Matrix
+import android.graphics.SurfaceTexture
+import android.media.MediaPlayer
+import android.view.Surface
+import android.view.TextureView
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -32,6 +41,9 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.rounded.Album
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
@@ -59,6 +71,9 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -68,18 +83,26 @@ import kotlinx.coroutines.delay
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import com.example.data.AudioVisualizerHelper
 import com.example.data.PlaybackStatus
+import com.example.data.PlaybackStore
+import com.example.data.SageInsightEngine
 import com.example.data.Song
 import com.example.ui.components.ArcCarousel
 import com.example.ui.components.VinylRecord
@@ -346,6 +369,7 @@ fun SpotifyNowPlaying(
     onClearQueue: () -> Unit,
     onOpenArtist: (String) -> Unit,
     onToggleFollowArtist: () -> Unit,
+    recentlyPlayed: List<Song> = emptyList(),
     allSongs: List<Song> = emptyList(),
     activeIndex: Int = -1,
     onArcSelect: (Int) -> Unit = {},
@@ -353,8 +377,12 @@ fun SpotifyNowPlaying(
 ) {
     val theme = LocalPlayerTheme.current
     var showQueue by remember { mutableStateOf(false) }
+    var showTools by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    var backgroundMode by remember {
+        mutableStateOf(PlaybackStore.loadBackgroundMode(context))
+    }
     var visualMode by remember { mutableStateOf(0) } // 0 artwork, 1 vinyl, 2 arc carousel
-    var speedMenuOpen by remember { mutableStateOf(false) }
     var seekValue by remember(song.id) { mutableFloatStateOf(currentTime.toFloat()) }
     var isSeeking by remember { mutableStateOf(false) }
     if (!isSeeking) seekValue = currentTime.toFloat()
@@ -379,21 +407,14 @@ fun SpotifyNowPlaying(
                 indication = null
             ) { /* consume touches: Now Playing is a full-screen surface */ }
     ) {
-        // Album tint gradient, composited over the solid background above so
-        // the screen behind can never bleed through (the reported bug).
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        listOf(
-                            song.color.copy(alpha = if (theme.isDark) 0.55f else 0.25f),
-                            Color.Transparent
-                        ),
-                        startY = 0f,
-                        endY = 900f
-                    )
-                )
+        // Living Canvas background, composited over the solid background
+        // above so the screen behind can never bleed through (the v1.0 bug).
+        // A real per-track canvas video plays here when the song has one;
+        // otherwise the artwork itself moves (blurred Ken Burns + glow).
+        LivingCanvasBackground(
+            song = song,
+            isPlaying = isPlaying,
+            mode = backgroundMode
         )
         Column(
             modifier = Modifier
@@ -812,117 +833,72 @@ fun SpotifyNowPlaying(
                 }
             }
 
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(20.dp))
 
-            // Secondary actions
+            // Sage Tools: every secondary control (share, sleep timer,
+            // equalizer, speed, A-B loop, queue, volume, background) lives
+            // behind this one button, so the player itself stays clean.
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                horizontalArrangement = Arrangement.Center
             ) {
-                IconButton(onClick = onShare, modifier = Modifier.size(48.dp)) {
-                    Icon(Icons.Rounded.Share, contentDescription = "Share song", tint = theme.textSecondary)
-                }
-                IconButton(onClick = onOpenSleepTimer, modifier = Modifier.size(48.dp)) {
-                    Icon(Icons.Rounded.Bedtime, contentDescription = "Sleep timer", tint = theme.textSecondary)
-                }
-                IconButton(onClick = onOpenEqualizer, modifier = Modifier.size(48.dp)) {
-                    Icon(Icons.Rounded.GraphicEq, contentDescription = "Equalizer", tint = theme.textSecondary)
-                }
-                Box {
-                    Box(
-                        modifier = Modifier
-                            .size(48.dp)
-                            .clickable { speedMenuOpen = true }
-                            .semantics { contentDescription = "Playback speed" },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            "${playbackSpeed}x",
-                            color = if (playbackSpeed != 1.0f) theme.primary else theme.textSecondary,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                    DropdownMenu(expanded = speedMenuOpen, onDismissRequest = { speedMenuOpen = false }) {
-                        listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f).forEach { speed ->
-                            DropdownMenuItem(
-                                text = { Text("${speed}x") },
-                                onClick = {
-                                    onSetSpeed(speed)
-                                    speedMenuOpen = false
-                                }
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(24.dp))
+                        .background(theme.cardBg.copy(alpha = 0.92f))
+                        .border(1.dp, theme.surface, RoundedCornerShape(24.dp))
+                        .clickable { showTools = true }
+                        .semantics {
+                            contentDescription =
+                                "Open Sage Tools: share, sleep timer, equalizer, " +
+                                    "speed, A-B loop, queue, volume and background"
+                        }
+                        .padding(horizontal = 22.dp, vertical = 13.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        Icons.Rounded.Tune,
+                        contentDescription = null,
+                        tint = theme.primary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(Modifier.width(9.dp))
+                    Text(
+                        "Sage Tools",
+                        color = theme.textPrimary,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    if (queue.isNotEmpty()) {
+                        Spacer(Modifier.width(9.dp))
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(theme.primary)
+                                .padding(horizontal = 8.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                "${queue.size}",
+                                color = Color.Black,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold
                             )
                         }
                     }
                 }
-                Box(
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clickable { onCycleAbLoop() }
-                        .semantics {
-                            contentDescription = when {
-                                abLoopEnd != null ->
-                                    "A-B loop on, ${formatDuration(abLoopStart ?: 0)} to " +
-                                        "${formatDuration(abLoopEnd)}; tap to clear"
-                                abLoopStart != null ->
-                                    "A-B loop start set at ${formatDuration(abLoopStart)}; " +
-                                        "tap to set the end point"
-                                else -> "Set A-B loop start point"
-                            }
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        when {
-                            abLoopEnd != null -> "A-B"
-                            abLoopStart != null -> "A-"
-                            else -> "A-B"
-                        },
-                        color = if (abLoopStart != null) theme.primary
-                        else theme.textSecondary,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-                IconButton(onClick = { showQueue = true }, modifier = Modifier.size(48.dp)) {
-                    Icon(
-                        Icons.Rounded.QueueMusic,
-                        contentDescription = "Open queue, ${queue.size} songs up next",
-                        tint = if (queue.isNotEmpty()) theme.primary else theme.textSecondary
-                    )
-                }
             }
 
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(24.dp))
 
-            // Volume — subtle slim control (system volume still works too).
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(horizontal = 4.dp)
-            ) {
-                Icon(
-                    Icons.Rounded.VolumeUp,
-                    contentDescription = null,
-                    tint = theme.textSecondary,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(Modifier.width(8.dp))
-                SlimSlider(
-                    value = volume,
-                    valueRange = 0f..1f,
-                    onValueChange = onVolumeChange,
-                    activeColor = theme.textSecondary,
-                    inactiveColor = theme.surface,
-                    thumbColor = theme.textSecondary,
-                    contentDescription = "Volume",
-                    modifier = Modifier.weight(1f)
-                )
-                Spacer(Modifier.width(8.dp))
-                DownloadBadge(downloadState)
-            }
+            // Sage Insight: Great Sage's note on this track, from real
+            // listening history (below the fold, so the player stays clean).
+            SageInsightCard(
+                song = song,
+                recentlyPlayed = recentlyPlayed,
+                queue = queue
+            )
 
-            Spacer(Modifier.height(20.dp))
+            Spacer(Modifier.height(16.dp))
 
             // About the artist card
             Column(
@@ -1003,6 +979,34 @@ fun SpotifyNowPlaying(
             }
 
             Spacer(Modifier.height(32.dp))
+        }
+
+        if (showTools) {
+            BottomSheetOverlay(onDismiss = { showTools = false }) {
+                SageToolsSheet(
+                    song = song,
+                    queueSize = queue.size,
+                    volume = volume,
+                    playbackSpeed = playbackSpeed,
+                    abLoopStart = abLoopStart,
+                    abLoopEnd = abLoopEnd,
+                    downloadState = downloadState,
+                    backgroundMode = backgroundMode,
+                    recentlyPlayed = recentlyPlayed,
+                    queue = queue,
+                    onShare = { showTools = false; onShare() },
+                    onOpenSleepTimer = { showTools = false; onOpenSleepTimer() },
+                    onOpenEqualizer = { showTools = false; onOpenEqualizer() },
+                    onOpenQueue = { showTools = false; showQueue = true },
+                    onSetSpeed = onSetSpeed,
+                    onCycleAbLoop = onCycleAbLoop,
+                    onVolumeChange = onVolumeChange,
+                    onBackgroundModeChange = { mode ->
+                        backgroundMode = mode
+                        PlaybackStore.saveBackgroundMode(context, mode)
+                    }
+                )
+            }
         }
 
         if (showQueue) {
@@ -1171,4 +1175,665 @@ private fun QueueSheetContent(
         }
         Spacer(Modifier.height(8.dp))
     }
+}
+
+// ---------------------------------------------------------------------------
+// Sage Tools sheet: every secondary control behind one button (v1.2).
+// ---------------------------------------------------------------------------
+
+@Composable
+private fun SageToolsSheet(
+    song: Song,
+    queueSize: Int,
+    volume: Float,
+    playbackSpeed: Float,
+    abLoopStart: Int?,
+    abLoopEnd: Int?,
+    downloadState: String?,
+    backgroundMode: String,
+    recentlyPlayed: List<Song>,
+    queue: List<Song>,
+    onShare: () -> Unit,
+    onOpenSleepTimer: () -> Unit,
+    onOpenEqualizer: () -> Unit,
+    onOpenQueue: () -> Unit,
+    onSetSpeed: (Float) -> Unit,
+    onCycleAbLoop: () -> Unit,
+    onVolumeChange: (Float) -> Unit,
+    onBackgroundModeChange: (String) -> Unit
+) {
+    val theme = LocalPlayerTheme.current
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+                Icons.Rounded.AutoAwesome,
+                contentDescription = null,
+                tint = theme.primary,
+                modifier = Modifier.size(22.dp)
+            )
+            Spacer(Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    "Sage Tools",
+                    color = theme.textPrimary,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    "${song.title} · ${song.artist}",
+                    color = theme.textSecondary,
+                    fontSize = 13.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
+        Spacer(Modifier.height(18.dp))
+
+        // Labelled tiles — no mystery icons.
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            ToolTile(
+                icon = Icons.Rounded.Share,
+                label = "Share",
+                value = "Send song",
+                modifier = Modifier.weight(1f),
+                onClick = onShare
+            )
+            ToolTile(
+                icon = Icons.Rounded.Bedtime,
+                label = "Sleep timer",
+                value = "Fade out",
+                modifier = Modifier.weight(1f),
+                onClick = onOpenSleepTimer
+            )
+            ToolTile(
+                icon = Icons.Rounded.GraphicEq,
+                label = "Equalizer",
+                value = "DSP tuning",
+                modifier = Modifier.weight(1f),
+                onClick = onOpenEqualizer
+            )
+        }
+        Spacer(Modifier.height(12.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            ToolTile(
+                icon = null,
+                iconText = when {
+                    abLoopEnd != null -> "A-B"
+                    abLoopStart != null -> "A-"
+                    else -> "A-B"
+                },
+                label = "A-B loop",
+                value = when {
+                    abLoopEnd != null ->
+                        "${formatDuration(abLoopStart ?: 0)}–${formatDuration(abLoopEnd)} · tap to clear"
+                    abLoopStart != null ->
+                        "Start ${formatDuration(abLoopStart)} · tap to set end"
+                    else -> "Tap to set start"
+                },
+                active = abLoopStart != null,
+                modifier = Modifier.weight(1f),
+                onClick = onCycleAbLoop
+            )
+            ToolTile(
+                icon = Icons.Rounded.QueueMusic,
+                label = "Queue",
+                value = if (queueSize == 0) "Empty" else "$queueSize up next",
+                active = queueSize > 0,
+                modifier = Modifier.weight(1f),
+                onClick = onOpenQueue
+            )
+            // Download is a status, not a button: shown honestly.
+            ToolTile(
+                icon = null,
+                iconText = null,
+                label = "Download",
+                value = downloadState ?: "Not downloaded",
+                active = downloadState == "Downloaded",
+                modifier = Modifier.weight(1f),
+                onClick = null,
+                downloadState = downloadState
+            )
+        }
+
+        Spacer(Modifier.height(22.dp))
+        Text(
+            "Playback speed",
+            color = theme.textPrimary,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.Bold
+        )
+        Spacer(Modifier.height(10.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f).forEach { speed ->
+                val selected = playbackSpeed == speed
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(if (selected) theme.primary else theme.surface)
+                        .clickable { onSetSpeed(speed) }
+                        .semantics { contentDescription = "Playback speed ${speed}x" }
+                        .padding(vertical = 10.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        "${speed}x",
+                        color = if (selected) Color.Black else theme.textPrimary,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        }
+
+        Spacer(Modifier.height(22.dp))
+        Text(
+            "Volume",
+            color = theme.textPrimary,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.Bold
+        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+                Icons.Rounded.VolumeUp,
+                contentDescription = null,
+                tint = theme.textSecondary,
+                modifier = Modifier.size(20.dp)
+            )
+            Spacer(Modifier.width(10.dp))
+            SlimSlider(
+                value = volume,
+                valueRange = 0f..1f,
+                onValueChange = onVolumeChange,
+                activeColor = theme.primary,
+                inactiveColor = theme.surface,
+                thumbColor = theme.textPrimary,
+                contentDescription = "Volume",
+                modifier = Modifier.weight(1f)
+            )
+            Spacer(Modifier.width(10.dp))
+            Text(
+                "${(volume * 100).toInt()}%",
+                color = theme.textSecondary,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+
+        Spacer(Modifier.height(18.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+                Icons.Rounded.Wallpaper,
+                contentDescription = null,
+                tint = theme.textSecondary,
+                modifier = Modifier.size(20.dp)
+            )
+            Spacer(Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    "Living background",
+                    color = theme.textPrimary,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    if (!song.canvasVideoUrl.isNullOrBlank()) {
+                        "This track has a canvas video — it loops behind the player."
+                    } else {
+                        "No canvas video for this track yet — the artwork itself moves."
+                    },
+                    color = theme.textSecondary,
+                    fontSize = 12.sp
+                )
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(theme.surface)
+                .padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            listOf("LIVING" to "Living", "STILL" to "Still", "OFF" to "Off").forEach { (mode, label) ->
+                val selected = backgroundMode == mode
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(11.dp))
+                        .background(if (selected) theme.primary else Color.Transparent)
+                        .clickable { onBackgroundModeChange(mode) }
+                        .semantics { contentDescription = "Background $label" }
+                        .padding(vertical = 10.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        label,
+                        color = if (selected) Color.Black else theme.textSecondary,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        }
+
+        Spacer(Modifier.height(22.dp))
+        SageInsightCard(
+            song = song,
+            recentlyPlayed = recentlyPlayed,
+            queue = queue,
+            containerColor = theme.surface
+        )
+        Spacer(Modifier.height(10.dp))
+    }
+}
+
+@Composable
+private fun ToolTile(
+    icon: androidx.compose.ui.graphics.vector.ImageVector?,
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier,
+    iconText: String? = null,
+    active: Boolean = false,
+    downloadState: String? = null,
+    onClick: (() -> Unit)? = null
+) {
+    val theme = LocalPlayerTheme.current
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(16.dp))
+            .background(theme.surface)
+            .then(
+                if (onClick != null) {
+                    Modifier
+                        .clickable { onClick() }
+                        .semantics { contentDescription = "$label. $value" }
+                } else {
+                    Modifier
+                }
+            )
+            .padding(horizontal = 12.dp, vertical = 14.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Box(
+            modifier = Modifier
+                .size(46.dp)
+                .clip(CircleShape)
+                .background(
+                    if (active) theme.primary.copy(alpha = 0.18f)
+                    else theme.cardBg
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            when {
+                icon != null -> Icon(
+                    icon,
+                    contentDescription = null,
+                    tint = if (active) theme.primary else theme.textPrimary,
+                    modifier = Modifier.size(23.dp)
+                )
+                iconText != null -> Text(
+                    iconText,
+                    color = if (active) theme.primary else theme.textPrimary,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                else -> DownloadBadge(downloadState)
+            }
+        }
+        Spacer(Modifier.height(9.dp))
+        Text(
+            label,
+            color = theme.textPrimary,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Spacer(Modifier.height(2.dp))
+        Text(
+            value,
+            color = if (active) theme.primary else theme.textSecondary,
+            fontSize = 11.sp,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Sage Insight card (signature feature, real listening data only).
+// ---------------------------------------------------------------------------
+
+@Composable
+private fun SageInsightCard(
+    song: Song,
+    recentlyPlayed: List<Song>,
+    queue: List<Song>,
+    containerColor: Color? = null
+) {
+    val theme = LocalPlayerTheme.current
+    val context = LocalContext.current
+    val insight = remember(song.id, queue.firstOrNull()?.id, recentlyPlayed.size) {
+        SageInsightEngine.build(context, song, recentlyPlayed, queue)
+    }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(containerColor ?: theme.cardBg.copy(alpha = 0.94f))
+            .border(1.dp, theme.primary.copy(alpha = 0.35f), RoundedCornerShape(16.dp))
+            .padding(16.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+                Icons.Rounded.AutoAwesome,
+                contentDescription = null,
+                tint = theme.primary,
+                modifier = Modifier.size(19.dp)
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                "SAGE INSIGHT",
+                color = theme.primary,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold
+            )
+        }
+        Spacer(Modifier.height(8.dp))
+        Text(
+            insight.headline,
+            color = theme.textPrimary,
+            fontSize = 16.sp,
+            fontWeight = FontWeight.Bold
+        )
+        insight.lines.forEach { line ->
+            Spacer(Modifier.height(7.dp))
+            Row {
+                Text("•  ", color = theme.primary, fontSize = 13.sp)
+                Text(
+                    line,
+                    color = theme.textSecondary,
+                    fontSize = 13.sp,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Living Canvas background: real canvas video when a track has one,
+// otherwise the artwork itself moves (Ken Burns + audio glow).
+// ---------------------------------------------------------------------------
+
+@Composable
+private fun LivingCanvasBackground(
+    song: Song,
+    isPlaying: Boolean,
+    mode: String
+) {
+    val theme = LocalPlayerTheme.current
+
+    if (mode == "OFF") {
+        // Calm static tint, exactly the v1.1 look.
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            song.color.copy(alpha = if (theme.isDark) 0.55f else 0.25f),
+                            Color.Transparent
+                        ),
+                        startY = 0f,
+                        endY = 900f
+                    )
+                )
+        )
+        return
+    }
+
+    var videoFailed by remember(song.id) { mutableStateOf(false) }
+    val canvasUrl = song.canvasVideoUrl?.takeIf { it.isNotBlank() }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        if (canvasUrl != null && !videoFailed) {
+            CanvasVideoBackground(
+                url = canvasUrl,
+                isPlaying = isPlaying,
+                onError = { videoFailed = true }
+            )
+        } else {
+            LivingArtworkBackground(
+                song = song,
+                isPlaying = isPlaying,
+                animate = mode == "LIVING"
+            )
+        }
+
+        // Audio glow: subtle color pulse from the live waveform while playing.
+        val waveform by AudioVisualizerHelper.waveform.collectAsState()
+        val level = if (isPlaying && mode == "LIVING") {
+            val rms = kotlin.math.sqrt(
+                waveform.fold(0f) { acc, v -> acc + v * v } /
+                    waveform.size.coerceAtLeast(1)
+            )
+            (rms * 2.2f).coerceIn(0f, 1f)
+        } else {
+            0f
+        }
+        val glow by animateFloatAsState(
+            targetValue = level,
+            animationSpec = tween(280),
+            label = "canvasGlow"
+        )
+        if (glow > 0.01f) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.radialGradient(
+                            listOf(
+                                song.color.copy(alpha = 0.10f + 0.22f * glow),
+                                Color.Transparent
+                            ),
+                            radius = 1100f
+                        )
+                    )
+            )
+        }
+
+        // Readability scrim: darker at the top (header) and bottom
+        // (controls/cards), lighter through the artwork band.
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            theme.background.copy(alpha = 0.52f),
+                            theme.background.copy(alpha = 0.28f),
+                            theme.background.copy(alpha = 0.62f),
+                            theme.background.copy(alpha = 0.94f)
+                        )
+                    )
+                )
+        )
+    }
+}
+
+@Composable
+private fun LivingArtworkBackground(
+    song: Song,
+    isPlaying: Boolean,
+    animate: Boolean
+) {
+    // Slow cinematic pan + zoom, seamless back-and-forth (~14s each way).
+    // Freezes in place when paused; fully static in Still mode.
+    val progress = remember(song.id) { Animatable(0f) }
+    LaunchedEffect(song.id, isPlaying, animate) {
+        if (isPlaying && animate) {
+            while (true) {
+                progress.animateTo(1f, tween(14_000, easing = LinearEasing))
+                progress.animateTo(0f, tween(14_000, easing = LinearEasing))
+            }
+        }
+    }
+    val p = progress.value
+    val scale = 1.22f + 0.16f * p
+
+    if (!song.imageUrl.isNullOrEmpty()) {
+        AsyncImage(
+            model = song.imageUrl,
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .fillMaxSize()
+                .blur(42.dp)
+                .graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                    translationX = -36f + 72f * p
+                    translationY = 24f - 48f * p
+                }
+        )
+    } else {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        listOf(song.color, song.color.copy(alpha = 0.45f))
+                    )
+                )
+                .graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                }
+        )
+    }
+}
+
+/**
+ * Muted looping canvas video, center-cropped full-screen via TextureView
+ * transform. Pauses with playback, releases on leave, and reports errors
+ * so the caller can fall back to Living Artwork.
+ */
+@Composable
+private fun CanvasVideoBackground(
+    url: String,
+    isPlaying: Boolean,
+    onError: () -> Unit
+) {
+    val playingState = rememberUpdatedState(isPlaying)
+    val errorState = rememberUpdatedState(onError)
+    val playerHolder = remember(url) { arrayOfNulls<MediaPlayer>(1) }
+
+    DisposableEffect(url) {
+        onDispose {
+            try {
+                playerHolder[0]?.release()
+            } catch (e: Exception) {
+                // already released
+            }
+            playerHolder[0] = null
+        }
+    }
+    LaunchedEffect(isPlaying, url) {
+        val player = playerHolder[0] ?: return@LaunchedEffect
+        try {
+            if (isPlaying) {
+                if (!player.isPlaying) player.start()
+            } else if (player.isPlaying) {
+                player.pause()
+            }
+        } catch (e: Exception) {
+            // player not prepared yet; onPrepared applies the current state
+        }
+    }
+
+    AndroidView(
+        factory = { ctx ->
+            TextureView(ctx).apply {
+                surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                    override fun onSurfaceTextureAvailable(
+                        surface: SurfaceTexture,
+                        width: Int,
+                        height: Int
+                    ) {
+                        val player = MediaPlayer()
+                        playerHolder[0] = player
+                        try {
+                            player.setSurface(Surface(surface))
+                            player.setDataSource(url)
+                            player.isLooping = true
+                            player.setVolume(0f, 0f)
+                            player.setOnVideoSizeChangedListener { _, videoW, videoH ->
+                                applyCenterCrop(this@apply, videoW, videoH, width, height)
+                            }
+                            player.setOnPreparedListener { prepared ->
+                                prepared.start()
+                                if (!playingState.value) prepared.pause()
+                            }
+                            player.setOnErrorListener { _, _, _ ->
+                                errorState.value()
+                                true
+                            }
+                            player.prepareAsync()
+                        } catch (e: Exception) {
+                            errorState.value()
+                        }
+                    }
+
+                    override fun onSurfaceTextureSizeChanged(
+                        surface: SurfaceTexture,
+                        width: Int,
+                        height: Int
+                    ) = Unit
+
+                    override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
+                        try {
+                            playerHolder[0]?.release()
+                        } catch (e: Exception) {
+                            // already released
+                        }
+                        playerHolder[0] = null
+                        return true
+                    }
+
+                    override fun onSurfaceTextureUpdated(surface: SurfaceTexture) = Unit
+                }
+            }
+        },
+        modifier = Modifier.fillMaxSize()
+    )
+}
+
+private fun applyCenterCrop(
+    view: TextureView,
+    videoWidth: Int,
+    videoHeight: Int,
+    viewWidth: Int,
+    viewHeight: Int
+) {
+    if (videoWidth <= 0 || videoHeight <= 0 || viewWidth <= 0 || viewHeight <= 0) return
+    val scale = maxOf(
+        viewWidth.toFloat() / videoWidth.toFloat(),
+        viewHeight.toFloat() / videoHeight.toFloat()
+    )
+    val scaleX = videoWidth * scale / viewWidth
+    val scaleY = videoHeight * scale / viewHeight
+    val matrix = Matrix()
+    matrix.setScale(scaleX, scaleY, viewWidth / 2f, viewHeight / 2f)
+    view.setTransform(matrix)
 }

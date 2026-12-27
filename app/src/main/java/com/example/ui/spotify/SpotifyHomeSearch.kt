@@ -640,7 +640,23 @@ fun SpotifySearchScreen(
     val combined = remember(localMatches, onlineResults) {
         (localMatches + onlineResults).distinctBy { it.title.lowercase() + "|" + it.artist.lowercase() }
     }
-    val artists = remember(combined) { combined.map { it.artist }.filter { it.isNotBlank() }.distinct() }
+    // Artists as entities: exact-name match pinned first so searching an
+    // artist's name leads straight to their full collection page.
+    val artists = remember(combined, query) {
+        val counts = combined.map { it.artist }.filter { it.isNotBlank() }
+            .groupingBy { it }.eachCount()
+        counts.keys.sortedWith(
+            compareBy<String> { artist ->
+                when {
+                    artist.equals(query.trim(), ignoreCase = true) -> 0
+                    artist.startsWith(query.trim(), ignoreCase = true) -> 1
+                    artist.contains(query.trim(), ignoreCase = true) -> 2
+                    else -> 3
+                }
+            }.thenByDescending { counts[it] ?: 0 }
+        )
+    }
+    val hasExactArtist = artists.any { it.equals(query.trim(), ignoreCase = true) }
     val albums = remember(combined) { combined.map { it.album }.filter { it.isNotBlank() }.distinct() }
 
     LazyColumn(
@@ -796,7 +812,7 @@ fun SpotifySearchScreen(
                     }
                 }
             }
-            if (filter == "All" && combined.isNotEmpty()) {
+            if (filter == "All" && combined.isNotEmpty() && !hasExactArtist) {
                 item { SectionTitle("Top result") }
                 item {
                     val top = combined.first()
@@ -829,6 +845,46 @@ fun SpotifySearchScreen(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                    }
+                }
+            }
+            if (filter == "Artists" || (filter == "All" && artists.isNotEmpty())) {
+                item { SectionTitle("Artists") }
+                items(artists.take(if (filter == "All") 4 else 30)) { artist ->
+                    val artistSong = combined.firstOrNull { it.artist == artist }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onOpenArtist(artist) }
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (artistSong != null) {
+                            Box(modifier = Modifier.clip(CircleShape)) {
+                                Artwork(song = artistSong, size = 56.dp, corner = 28.dp)
+                            }
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .size(56.dp)
+                                    .clip(CircleShape)
+                                    .background(theme.surface),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Rounded.Person, contentDescription = null, tint = theme.textSecondary)
+                            }
+                        }
+                        Spacer(Modifier.width(14.dp))
+                        Column {
+                            Text(artist, color = theme.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                            val count = combined.count { it.artist == artist }
+                            Text(
+                                if (count > 1) "Artist · $count songs here · tap for all songs"
+                                else "Artist · tap for all songs",
+                                color = theme.textSecondary,
+                                fontSize = 13.sp
+                            )
+                        }
                     }
                 }
             }
@@ -870,40 +926,6 @@ fun SpotifySearchScreen(
                                     fontWeight = FontWeight.Bold
                                 )
                             }
-                        }
-                    }
-                }
-            }
-            if (filter == "Artists" || (filter == "All" && artists.isNotEmpty())) {
-                item { SectionTitle("Artists") }
-                items(artists.take(if (filter == "All") 4 else 30)) { artist ->
-                    val artistSong = combined.firstOrNull { it.artist == artist }
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onOpenArtist(artist) }
-                            .padding(horizontal = 16.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        if (artistSong != null) {
-                            Box(modifier = Modifier.clip(CircleShape)) {
-                                Artwork(song = artistSong, size = 56.dp, corner = 28.dp)
-                            }
-                        } else {
-                            Box(
-                                modifier = Modifier
-                                    .size(56.dp)
-                                    .clip(CircleShape)
-                                    .background(theme.surface),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(Icons.Rounded.Person, contentDescription = null, tint = theme.textSecondary)
-                            }
-                        }
-                        Spacer(Modifier.width(14.dp))
-                        Column {
-                            Text(artist, color = theme.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-                            Text("Artist", color = theme.textSecondary, fontSize = 13.sp)
                         }
                     }
                 }

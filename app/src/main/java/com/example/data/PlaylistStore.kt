@@ -136,6 +136,7 @@ object PlaylistStore {
         .put("duration", song.duration)
         .put("imageUrl", song.imageUrl ?: JSONObject.NULL)
         .put("album", song.album)
+        .put("canvasVideoUrl", song.canvasVideoUrl ?: JSONObject.NULL)
 
     private fun songFromJson(obj: JSONObject): Song? {
         val title = obj.optString("title")
@@ -148,7 +149,9 @@ object PlaylistStore {
             contentUri = obj.optString("contentUri").takeIf { it.isNotEmpty() && it != "null" },
             duration = obj.optInt("duration", 169),
             imageUrl = obj.optString("imageUrl").takeIf { it.isNotEmpty() && it != "null" },
-            album = obj.optString("album", "")
+            album = obj.optString("album", ""),
+            canvasVideoUrl = obj.optString("canvasVideoUrl")
+                .takeIf { it.isNotEmpty() && it != "null" }
         )
     }
 }

@@ -30,6 +30,7 @@ object PlaybackStore {
     private const val KEY_RECENT = "recently_played_json"
     private const val KEY_CONTINUE = "continue_listening_json"
     private const val KEY_QUALITY = "stream_quality_kbps"
+    private const val KEY_BG_MODE = "now_playing_background_mode"
 
     /** JioSaavn auth-token bitrates the resolver genuinely supports. */
     val SUPPORTED_QUALITIES = listOf(96, 160, 320)
@@ -98,6 +99,14 @@ object PlaybackStore {
         }
     }
 
+    /** Now Playing background: "LIVING" (default), "STILL" or "OFF". */
+    fun loadBackgroundMode(context: Context): String =
+        prefs(context).getString(KEY_BG_MODE, "LIVING") ?: "LIVING"
+
+    fun saveBackgroundMode(context: Context, mode: String) {
+        prefs(context).edit().putString(KEY_BG_MODE, mode).apply()
+    }
+
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
@@ -110,6 +119,7 @@ object PlaybackStore {
         .put("duration", song.duration)
         .put("imageUrl", song.imageUrl ?: JSONObject.NULL)
         .put("album", song.album)
+        .put("canvasVideoUrl", song.canvasVideoUrl ?: JSONObject.NULL)
 
     private fun songFromJson(obj: JSONObject): Song? {
         val title = obj.optString("title")
@@ -122,7 +132,9 @@ object PlaybackStore {
             contentUri = obj.optString("contentUri").takeIf { it.isNotEmpty() && it != "null" },
             duration = obj.optInt("duration", 169),
             imageUrl = obj.optString("imageUrl").takeIf { it.isNotEmpty() && it != "null" },
-            album = obj.optString("album", "")
+            album = obj.optString("album", ""),
+            canvasVideoUrl = obj.optString("canvasVideoUrl")
+                .takeIf { it.isNotEmpty() && it != "null" }
         )
     }
 }

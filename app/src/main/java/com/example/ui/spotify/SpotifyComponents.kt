@@ -1,7 +1,10 @@
 package com.example.ui.spotify
 
 import androidx.compose.foundation.background
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -35,6 +38,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
@@ -42,6 +46,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -402,6 +407,10 @@ fun BottomSheetOverlay(
     content: @Composable () -> Unit
 ) {
     val theme = LocalPlayerTheme.current
+    // Slide-up entrance; the sheet then follows a swipe-down on its handle.
+    val offsetY = remember { Animatable(900f) }
+    var dragY by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(Unit) { offsetY.animateTo(0f, tween(320)) }
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -412,21 +421,42 @@ fun BottomSheetOverlay(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 640.dp)
-                .clip(RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp))
+                .heightIn(max = 720.dp)
+                .graphicsLayer { translationY = offsetY.value + dragY.coerceAtLeast(0f) }
+                .clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
                 .background(theme.panelBg)
                 .clickable(enabled = false) {}
                 .navigationBarsPadding()
                 .padding(bottom = 12.dp)
         ) {
+            // Drag handle: swipe down to dismiss (scrim tap also dismisses).
             Box(
                 modifier = Modifier
-                    .align(Alignment.CenterHorizontally)
-                    .padding(vertical = 10.dp)
-                    .size(width = 40.dp, height = 4.dp)
-                    .clip(RoundedCornerShape(2.dp))
-                    .background(theme.textSecondary.copy(alpha = 0.5f))
-            )
+                    .fillMaxWidth()
+                    .height(32.dp)
+                    .pointerInput(Unit) {
+                        detectVerticalDragGestures(
+                            onDragStart = { dragY = 0f },
+                            onDragEnd = {
+                                if (dragY > 140f) onDismiss() else dragY = 0f
+                            },
+                            onDragCancel = { dragY = 0f },
+                            onVerticalDrag = { change, amount ->
+                                change.consume()
+                                dragY += amount
+                            }
+                        )
+                    }
+                    .semantics { contentDescription = "Swipe down to close" },
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(width = 40.dp, height = 4.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(theme.textSecondary.copy(alpha = 0.5f))
+                )
+            }
             content()
         }
     }

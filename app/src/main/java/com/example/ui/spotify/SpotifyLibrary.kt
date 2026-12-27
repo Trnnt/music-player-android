@@ -1,5 +1,8 @@
 package com.example.ui.spotify
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -19,6 +22,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -44,19 +48,25 @@ import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.Sort
 import androidx.compose.material.icons.rounded.ViewList
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -67,7 +77,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
 import com.example.data.Song
+import com.example.data.UserHabitTracker
+import com.example.service.OnlineMusicService
 import com.example.data.UserPlaylist
 import com.example.ui.theme.LocalPlayerTheme
 
@@ -309,7 +322,12 @@ fun SpotifyLibraryScreen(
                     val artistSong = songs.firstOrNull { it.artist == artist }
                     LibraryRow(
                         title = artist,
-                        subtitle = if (followedArtists.contains(artist)) "Artist · Following" else "Artist",
+                        subtitle = buildString {
+                            append("Artist")
+                            val count = songs.count { it.artist == artist }
+                            if (count > 0) append(" · $count songs")
+                            if (followedArtists.contains(artist)) append(" · Following")
+                        },
                         artwork = {
                             if (artistSong != null) {
                                 Artwork(artistSong, 64.dp, corner = 32.dp)
@@ -624,120 +642,314 @@ fun SpotifyArtistScreen(
     modifier: Modifier = Modifier
 ) {
     val theme = LocalPlayerTheme.current
-    val headerColor = songs.firstOrNull()?.color ?: Color(0xFF535353)
-    val albums = songs.map { it.album }.filter { it.isNotBlank() }.distinct()
+
+    // Full collection: everything already known locally, plus every song
+    // the online catalog has for this artist (cached per session).
+    var fetched by remember(artist) {
+        mutableStateOf(OnlineMusicService.cachedArtistSongs(artist))
+    }
+    var isLoading by remember(artist) { mutableStateOf(fetched == null) }
+    var retryKey by remember(artist) { mutableIntStateOf(0) }
+    LaunchedEffect(artist, retryKey) {
+        if (fetched == null) {
+            isLoading = true
+            fetched = OnlineMusicService.fetchArtistSongs(artist)
+            isLoading = false
+        }
+    }
+    val allSongs = remember(songs, fetched) {
+        ((fetched ?: emptyList()) + songs)
+            .distinctBy { it.title.lowercase() + "|" + it.artist.lowercase() }
+    }
+    val albums = remember(allSongs) {
+        allSongs.groupBy { it.album }
+            .filterKeys { it.isNotBlank() }
+            .entries
+            .sortedByDescending { it.value.size }
+    }
+    // Real Sage mood tag only when the catalog actually knows these tracks.
+    val moodTag = remember(allSongs) {
+        allSongs.map { UserHabitTracker.getSongCategory(it) }
+            .filter { it != "General" }
+            .groupingBy { it }.eachCount()
+            .maxByOrNull { it.value }
+            ?.takeIf { it.value >= 2 }
+            ?.key
+    }
+    val heroSong = allSongs.firstOrNull { !it.imageUrl.isNullOrEmpty() }
+        ?: allSongs.firstOrNull()
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        contentPadding = PaddingValues(bottom = 24.dp)
     ) {
         item {
-            Column(
+            // Full-bleed hero with slow Living motion (reference: Apple /
+            // Spotify / YouTube Music artist pages, MuZik-adapted).
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(Brush.verticalGradient(listOf(headerColor, theme.background)))
-                    .statusBarsPadding()
-                    .padding(horizontal = 16.dp)
+                    .height(340.dp)
+                    .background(heroSong?.color ?: Color(0xFF535353))
             ) {
-                IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
-                    Icon(Icons.Rounded.ArrowBack, contentDescription = "Back", tint = Color.White)
-                }
-                if (songs.isNotEmpty()) {
-                    Box(modifier = Modifier.padding(vertical = 12.dp)) {
-                        Artwork(songs.first(), 160.dp, corner = 80.dp)
-                    }
-                }
-                Text(artist, color = theme.textPrimary, fontSize = 34.sp, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    "${songs.size} songs available in MuZik",
-                    color = theme.textSecondary,
-                    fontSize = 13.sp
-                )
-                Spacer(Modifier.height(16.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(20.dp))
-                            .border(
-                                width = 1.dp,
-                                color = if (isFollowing) theme.primary else theme.textSecondary,
-                                shape = RoundedCornerShape(20.dp)
-                            )
-                            .clickable { onToggleFollow() }
-                            .padding(horizontal = 18.dp, vertical = 13.dp)
-                    ) {
-                        Text(
-                            if (isFollowing) "Following" else "Follow",
-                            color = if (isFollowing) theme.primary else theme.textPrimary,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                    Spacer(Modifier.weight(1f))
-                    IconButton(
-                        onClick = { if (songs.isNotEmpty()) actions.onPlayContext(songs, 0, true, artist) },
-                        modifier = Modifier.size(48.dp)
-                    ) {
-                        Icon(Icons.Rounded.Shuffle, contentDescription = "Shuffle play artist", tint = theme.primary, modifier = Modifier.size(28.dp))
-                    }
-                    GreenPlayButton(
-                        isPlaying = actions.isPlaying && songs.any { actions.isActive(it) },
-                        onClick = {
-                            if (actions.isPlaying && songs.any { actions.isActive(it) }) {
-                                actions.onTogglePlay()
-                            } else if (songs.isNotEmpty()) {
-                                actions.onPlayContext(songs, 0, false, artist)
-                            }
+                if (heroSong != null && !heroSong.imageUrl.isNullOrEmpty()) {
+                    val drift = remember(artist) { Animatable(0f) }
+                    LaunchedEffect(artist) {
+                        while (true) {
+                            drift.animateTo(1f, tween(16_000, easing = LinearEasing))
+                            drift.animateTo(0f, tween(16_000, easing = LinearEasing))
                         }
+                    }
+                    AsyncImage(
+                        model = heroSong.imageUrl,
+                        contentDescription = "$artist artwork",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                val p = drift.value
+                                scaleX = 1.12f + 0.10f * p
+                                scaleY = 1.12f + 0.10f * p
+                                translationY = 18f - 36f * p
+                            }
                     )
                 }
-                Spacer(Modifier.height(8.dp))
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(
+                                    Color.Black.copy(alpha = 0.35f),
+                                    Color.Transparent,
+                                    theme.background.copy(alpha = 0.55f),
+                                    theme.background
+                                )
+                            )
+                        )
+                )
+                IconButton(
+                    onClick = onBack,
+                    modifier = Modifier
+                        .statusBarsPadding()
+                        .padding(8.dp)
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.45f))
+                ) {
+                    Icon(
+                        Icons.Rounded.ArrowBack,
+                        contentDescription = "Back",
+                        tint = Color.White
+                    )
+                }
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                ) {
+                    Text(
+                        artist,
+                        color = theme.textPrimary,
+                        fontSize = 40.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        buildString {
+                            append("Artist")
+                            if (allSongs.isNotEmpty()) {
+                                append(" · ${allSongs.size} songs in MuZik")
+                            }
+                            if (albums.isNotEmpty()) {
+                                append(" · ${albums.size} albums")
+                            }
+                            if (moodTag != null) append(" · $moodTag mood")
+                        },
+                        color = theme.textSecondary,
+                        fontSize = 13.sp
+                    )
+                }
             }
         }
-        item { SectionTitle("Popular") }
-        items(songs.take(10)) { song ->
-            SongRow(
-                song = song,
-                actions = actions,
-                onClick = {
-                    val index = songs.indexOf(song)
-                    if (index >= 0) actions.onPlayContext(songs, index, false, artist)
+        item {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(20.dp))
+                        .border(
+                            width = 1.dp,
+                            color = if (isFollowing) theme.primary else theme.textSecondary,
+                            shape = RoundedCornerShape(20.dp)
+                        )
+                        .clickable { onToggleFollow() }
+                        .semantics {
+                            contentDescription =
+                                if (isFollowing) "Following $artist" else "Follow $artist"
+                        }
+                        .padding(horizontal = 20.dp, vertical = 13.dp)
+                ) {
+                    Text(
+                        if (isFollowing) "Following" else "Follow",
+                        color = if (isFollowing) theme.primary else theme.textPrimary,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
-            )
+                Spacer(Modifier.weight(1f))
+                IconButton(
+                    onClick = {
+                        if (allSongs.isNotEmpty()) {
+                            actions.onPlayContext(allSongs, 0, true, artist)
+                        }
+                    },
+                    modifier = Modifier.size(52.dp)
+                ) {
+                    Icon(
+                        Icons.Rounded.Shuffle,
+                        contentDescription = "Shuffle play $artist",
+                        tint = theme.primary,
+                        modifier = Modifier.size(30.dp)
+                    )
+                }
+                GreenPlayButton(
+                    isPlaying = actions.isPlaying && allSongs.any { actions.isActive(it) },
+                    onClick = {
+                        if (actions.isPlaying && allSongs.any { actions.isActive(it) }) {
+                            actions.onTogglePlay()
+                        } else if (allSongs.isNotEmpty()) {
+                            actions.onPlayContext(allSongs, 0, false, artist)
+                        }
+                    }
+                )
+            }
         }
-        if (songs.isEmpty()) {
+
+        if (isLoading && allSongs.isEmpty()) {
+            item {
+                Row(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 24.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    CircularProgressIndicator(
+                        color = theme.primary,
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Text(
+                        "Loading $artist's full collection…",
+                        color = theme.textSecondary,
+                        fontSize = 14.sp
+                    )
+                }
+            }
+        } else if (allSongs.isEmpty()) {
             item {
                 EmptyState(
                     icon = Icons.Rounded.Person,
-                    title = "No songs found",
-                    subtitle = "Search for $artist to stream their music."
+                    title = "No songs found for $artist",
+                    subtitle = "Check your connection, or try searching the name again.",
+                    actionLabel = "Retry",
+                    onAction = {
+                        fetched = null
+                        retryKey++
+                    }
                 )
             }
-        }
-        if (albums.isNotEmpty()) {
-            item {
-                Column {
-                    Spacer(Modifier.height(12.dp))
-                    SectionTitle("Albums")
-                    Spacer(Modifier.height(12.dp))
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+        } else {
+            if (isLoading) {
+                item {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        items(albums) { album ->
-                            val albumSong = songs.firstOrNull { it.album == album }
-                            MixCard(
-                                title = album,
-                                subtitle = "Album · $artist",
-                                color = albumSong?.color ?: Color(0xFF282828),
-                                imageUrl = albumSong?.imageUrl,
-                                onClick = { onOpenAlbum(album) }
-                            )
+                        CircularProgressIndicator(
+                            color = theme.primary,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            "Finding more songs…",
+                            color = theme.textSecondary,
+                            fontSize = 13.sp
+                        )
+                    }
+                }
+            }
+            item {
+                Spacer(Modifier.height(8.dp))
+                SectionTitle("Popular")
+                Spacer(Modifier.height(8.dp))
+            }
+            itemsIndexed(allSongs.take(10)) { index, song ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "${index + 1}",
+                        color = theme.textSecondary,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(start = 16.dp)
+                    )
+                    Box(modifier = Modifier.weight(1f)) {
+                        SongRow(
+                            song = song,
+                            actions = actions,
+                            onClick = {
+                                actions.onPlayContext(
+                                    allSongs, allSongs.indexOf(song), false, artist
+                                )
+                            }
+                        )
+                    }
+                }
+            }
+            if (albums.isNotEmpty()) {
+                item {
+                    Column {
+                        Spacer(Modifier.height(20.dp))
+                        SectionTitle("Albums")
+                        Spacer(Modifier.height(12.dp))
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            items(albums) { (album, albumSongs) ->
+                                MixCard(
+                                    title = album,
+                                    subtitle = "Album · ${albumSongs.size} songs",
+                                    color = albumSongs.first().color,
+                                    imageUrl = albumSongs.first().imageUrl,
+                                    onClick = { onOpenAlbum(album) }
+                                )
+                            }
                         }
                     }
                 }
+            }
+            item {
+                Spacer(Modifier.height(20.dp))
+                SectionTitle("All songs")
+                Spacer(Modifier.height(8.dp))
+            }
+            items(allSongs) { song ->
+                SongRow(
+                    song = song,
+                    actions = actions,
+                    onClick = {
+                        actions.onPlayContext(
+                            allSongs, allSongs.indexOf(song), false, artist
+                        )
+                    }
+                )
             }
         }
     }
@@ -754,94 +966,172 @@ fun SpotifyAlbumScreen(
 ) {
     val theme = LocalPlayerTheme.current
     val artist = songs.firstOrNull()?.artist ?: "Unknown Artist"
-    val headerColor = songs.firstOrNull()?.color ?: Color(0xFF535353)
     val totalSeconds = songs.sumOf { it.duration }
+    val heroSong = songs.firstOrNull { !it.imageUrl.isNullOrEmpty() }
+        ?: songs.firstOrNull()
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = 24.dp)
     ) {
         item {
-            Column(
+            // Hero treatment matching the artist page.
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(Brush.verticalGradient(listOf(headerColor, theme.background)))
-                    .statusBarsPadding()
-                    .padding(horizontal = 16.dp)
+                    .height(320.dp)
+                    .background(heroSong?.color ?: Color(0xFF535353))
             ) {
-                IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
-                    Icon(Icons.Rounded.ArrowBack, contentDescription = "Back", tint = Color.White)
-                }
-                if (songs.isNotEmpty()) {
-                    Box(
+                if (heroSong != null && !heroSong.imageUrl.isNullOrEmpty()) {
+                    AsyncImage(
+                        model = heroSong.imageUrl,
+                        contentDescription = "$album artwork",
+                        contentScale = ContentScale.Crop,
                         modifier = Modifier
-                            .align(Alignment.CenterHorizontally)
-                            .padding(vertical = 16.dp)
-                    ) {
-                        Artwork(songs.first(), 200.dp, corner = 6.dp)
-                    }
-                }
-                Text(album, color = theme.textPrimary, fontSize = 26.sp, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(8.dp))
-                Row(
-                    modifier = Modifier.clickable { onOpenArtist(artist) },
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (songs.isNotEmpty()) Artwork(songs.first(), 28.dp, corner = 14.dp)
-                    Spacer(Modifier.width(8.dp))
-                    Text(artist, color = theme.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                }
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    "Album · ${songs.size} songs · ${totalSeconds / 60} min",
-                    color = theme.textSecondary,
-                    fontSize = 13.sp
-                )
-                Spacer(Modifier.height(16.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Spacer(Modifier.weight(1f))
-                    IconButton(
-                        onClick = { if (songs.isNotEmpty()) actions.onPlayContext(songs, 0, true, album) },
-                        modifier = Modifier.size(48.dp)
-                    ) {
-                        Icon(Icons.Rounded.Shuffle, contentDescription = "Shuffle play album", tint = theme.primary, modifier = Modifier.size(28.dp))
-                    }
-                    GreenPlayButton(
-                        isPlaying = actions.isPlaying && songs.any { actions.isActive(it) },
-                        onClick = {
-                            if (actions.isPlaying && songs.any { actions.isActive(it) }) {
-                                actions.onTogglePlay()
-                            } else if (songs.isNotEmpty()) {
-                                actions.onPlayContext(songs, 0, false, album)
+                            .fillMaxSize()
+                            .blur(18.dp)
+                            .graphicsLayer {
+                                scaleX = 1.25f
+                                scaleY = 1.25f
                             }
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(
+                                    Color.Black.copy(alpha = 0.35f),
+                                    theme.background.copy(alpha = 0.45f),
+                                    theme.background
+                                )
+                            )
+                        )
+                )
+                IconButton(
+                    onClick = onBack,
+                    modifier = Modifier
+                        .statusBarsPadding()
+                        .padding(8.dp)
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.45f))
+                ) {
+                    Icon(
+                        Icons.Rounded.ArrowBack,
+                        contentDescription = "Back",
+                        tint = Color.White
+                    )
+                }
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                ) {
+                    if (heroSong != null) {
+                        Artwork(heroSong, 120.dp, corner = 8.dp)
+                        Spacer(Modifier.height(14.dp))
+                    }
+                    Text(
+                        album,
+                        color = theme.textPrimary,
+                        fontSize = 28.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier
+                            .clickable { onOpenArtist(artist) }
+                            .semantics { contentDescription = "Open artist $artist" },
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (heroSong != null) Artwork(heroSong, 26.dp, corner = 13.dp)
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            artist,
+                            color = theme.textPrimary,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "Album · ${songs.size} songs · ${totalSeconds / 60} min",
+                        color = theme.textSecondary,
+                        fontSize = 13.sp
+                    )
+                }
+            }
+        }
+        item {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Spacer(Modifier.weight(1f))
+                IconButton(
+                    onClick = {
+                        if (songs.isNotEmpty()) actions.onPlayContext(songs, 0, true, album)
+                    },
+                    modifier = Modifier.size(52.dp)
+                ) {
+                    Icon(
+                        Icons.Rounded.Shuffle,
+                        contentDescription = "Shuffle play album",
+                        tint = theme.primary,
+                        modifier = Modifier.size(30.dp)
+                    )
+                }
+                GreenPlayButton(
+                    isPlaying = actions.isPlaying && songs.any { actions.isActive(it) },
+                    onClick = {
+                        if (actions.isPlaying && songs.any { actions.isActive(it) }) {
+                            actions.onTogglePlay()
+                        } else if (songs.isNotEmpty()) {
+                            actions.onPlayContext(songs, 0, false, album)
+                        }
+                    }
+                )
+            }
+        }
+        itemsIndexed(songs) { index, song ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "${index + 1}",
+                    color = theme.textSecondary,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(start = 16.dp)
+                )
+                Box(modifier = Modifier.weight(1f)) {
+                    SongRow(
+                        song = song,
+                        actions = actions,
+                        subtitle = artist,
+                        onClick = {
+                            actions.onPlayContext(songs, index, false, album)
                         }
                     )
                 }
-                Spacer(Modifier.height(12.dp))
             }
-        }
-        items(songs) { song ->
-            SongRow(
-                song = song,
-                actions = actions,
-                subtitle = artist,
-                onClick = {
-                    val index = songs.indexOf(song)
-                    if (index >= 0) actions.onPlayContext(songs, index, false, album)
-                }
-            )
         }
         if (songs.isEmpty()) {
             item {
                 EmptyState(
                     icon = Icons.Rounded.Album,
                     title = "No songs in this album",
-                    subtitle = "Album tracks will appear here when available."
+                    subtitle = "Open the artist page to load their full collection first."
                 )
             }
         }
     }
 }
+
 
 // ---------------------------------------------------------------------------
 // Profile / Settings

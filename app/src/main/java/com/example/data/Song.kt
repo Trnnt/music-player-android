@@ -10,7 +10,13 @@ data class Song(
     val contentUri: String? = null,
     val duration: Int = 169,
     val imageUrl: String? = null,
-    val album: String = ""
+    val album: String = "",
+    /**
+     * Optional short silent looping background video for Now Playing
+     * (MuZik "Living Canvas", like Spotify Canvas). Null for almost every
+     * track today — the player then animates the artwork instead.
+     */
+    val canvasVideoUrl: String? = null
 ) {
     val color: Color
         get() = try {
