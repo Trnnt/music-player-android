@@ -10,6 +10,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -613,14 +615,19 @@ fun SlimSlider(
                 .clip(RoundedCornerShape(2.dp))
                 .background(activeColor)
         )
-        Box(
+        // Thumb positioned by offset within the track so it stays a full
+        // 14dp circle at 0% and 100% (the old fraction-width box clipped
+        // it into a pill at the start, as in the user's screenshot).
+        BoxWithConstraints(
             modifier = Modifier
-                .fillMaxWidth(fraction)
-                .height(32.dp),
-            contentAlignment = Alignment.CenterEnd
+                .fillMaxWidth()
+                .height(32.dp)
         ) {
+            val thumbTravel = (maxWidth - 14.dp).coerceAtLeast(0.dp)
             Box(
                 modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .offset(x = thumbTravel * fraction)
                     .size(14.dp)
                     .clip(CircleShape)
                     .background(thumbColor)

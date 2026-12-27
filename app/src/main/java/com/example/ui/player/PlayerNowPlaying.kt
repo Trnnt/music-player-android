@@ -9,6 +9,10 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.ui.platform.LocalConfiguration
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -56,6 +60,7 @@ import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
@@ -80,6 +85,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.delay
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -392,8 +398,13 @@ fun PlayerNowPlaying(
     var isSeeking by remember { mutableStateOf(false) }
     if (!isSeeking) seekValue = currentTime.toFloat()
 
-    var artworkDragX by remember { mutableFloatStateOf(0f) }
+    // Artwork swipe offset. MUST return to 0 after every drag (end, cancel
+    // or track change): the old code left it displaced after a successful
+    // swipe, so the next song's cover sat half off-screen with a black bar.
+    val artworkOffset = remember { Animatable(0f) }
     var artworkDragY by remember { mutableFloatStateOf(0f) }
+    val gestureScope = rememberCoroutineScope()
+    LaunchedEffect(song.id) { artworkOffset.snapTo(0f) }
     var seekIndicator by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(seekIndicator) {
         if (seekIndicator != null) {
@@ -476,22 +487,44 @@ fun PlayerNowPlaying(
 
             // Artwork — swipe gestures are scoped HERE only, so seek/volume/
             // buttons below are never consumed by the swipe detector.
+            val screenHeightDp = LocalConfiguration.current.screenHeightDp
+            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                // Square artwork: full content width on phones, capped so it
+                // never pushes controls off short screens or stretches on
+                // tablets. 360dp screen -> 312dp art; 412dp -> 364dp art.
+                val artSize = minOf(maxWidth, 400.dp, (screenHeightDp * 0.42f).dp)
             Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 300.dp, max = 380.dp)
+                    .size(artSize)
+                    .align(Alignment.Center)
                     .pointerInput(song.id) {
                         detectHorizontalDragGestures(
-                            onDragStart = { artworkDragX = 0f },
+                            onDragStart = {
+                                gestureScope.launch { artworkOffset.snapTo(0f) }
+                            },
                             onDragEnd = {
+                                val offset = artworkOffset.value
                                 when {
-                                    artworkDragX < -140f -> onNext()
-                                    artworkDragX > 140f -> onPrev()
+                                    offset < -70f -> onNext()
+                                    offset > 70f -> onPrev()
+                                }
+                                gestureScope.launch {
+                                    artworkOffset.animateTo(0f, spring())
+                                }
+                            },
+                            onDragCancel = {
+                                gestureScope.launch {
+                                    artworkOffset.animateTo(0f, spring())
                                 }
                             },
                             onHorizontalDrag = { change, amount ->
                                 change.consume()
-                                artworkDragX += amount
+                                gestureScope.launch {
+                                    artworkOffset.snapTo(
+                                        (artworkOffset.value + amount * 0.35f)
+                                            .coerceIn(-160f, 160f)
+                                    )
+                                }
                             }
                         )
                     }
@@ -500,7 +533,9 @@ fun PlayerNowPlaying(
                             onDragStart = { artworkDragY = 0f },
                             onDragEnd = {
                                 if (artworkDragY > 160f) onMinimize()
+                                artworkDragY = 0f
                             },
+                            onDragCancel = { artworkDragY = 0f },
                             onVerticalDrag = { change, amount ->
                                 change.consume()
                                 artworkDragY += amount
@@ -522,7 +557,7 @@ fun PlayerNowPlaying(
                         )
                     }
                     .graphicsLayer {
-                        translationX = artworkDragX * 0.25f
+                        translationX = artworkOffset.value
                     },
                 contentAlignment = Alignment.Center
             ) {
@@ -530,8 +565,7 @@ fun PlayerNowPlaying(
                     // Original MuZik arc carousel identity, kept as an alternate visual.
                     Box(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .height(340.dp)
+                            .fillMaxSize()
                             .clip(RoundedCornerShape(12.dp))
                     ) {
                         ArcCarousel(
@@ -546,7 +580,7 @@ fun PlayerNowPlaying(
                     // Original MuZik identity kept as an alternate visual.
                     Box(
                         modifier = Modifier
-                            .fillMaxWidth()
+                            .fillMaxSize()
                             .clip(RoundedCornerShape(12.dp))
                             .background(theme.cardBg)
                             .padding(vertical = 12.dp),
@@ -559,7 +593,7 @@ fun PlayerNowPlaying(
                         )
                     }
                 } else {
-                    Artwork(song = song, size = 340.dp, corner = 12.dp, fillWidth = true)
+                    Artwork(song = song, size = artSize, corner = 12.dp, fillWidth = true)
                 }
 
                 if (isBuffering) {
@@ -632,6 +666,7 @@ fun PlayerNowPlaying(
                         modifier = Modifier.size(20.dp)
                     )
                 }
+            }
             }
 
             Spacer(Modifier.height(24.dp))
@@ -770,9 +805,10 @@ fun PlayerNowPlaying(
                             modifier = Modifier.size(26.dp)
                         )
                     }
-                    if (isShuffle) {
-                        Box(Modifier.size(4.dp).clip(CircleShape).background(theme.primary))
-                    }
+                    Box(
+                        Modifier.size(4.dp).clip(CircleShape)
+                            .background(if (isShuffle) theme.primary else Color.Transparent)
+                    )
                 }
                 IconButton(onClick = onPrev, modifier = Modifier.size(56.dp)) {
                     Icon(
@@ -832,9 +868,10 @@ fun PlayerNowPlaying(
                             modifier = Modifier.size(26.dp)
                         )
                     }
-                    if (repeatMode != 0) {
-                        Box(Modifier.size(4.dp).clip(CircleShape).background(theme.primary))
-                    }
+                    Box(
+                        Modifier.size(4.dp).clip(CircleShape)
+                            .background(if (repeatMode != 0) theme.primary else Color.Transparent)
+                    )
                 }
             }
 
@@ -883,7 +920,7 @@ fun PlayerNowPlaying(
                                 .padding(horizontal = 8.dp, vertical = 2.dp)
                         ) {
                             Text(
-                                "${queue.size}",
+                                "${queue.size} queued",
                                 color = Color.Black,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold
