@@ -78,6 +78,8 @@ on the other device. The phone hosts a small web player on your Wi-Fi.
    Bridge in Now Playing) and turn **Bridge on**.
 3. On the laptop, scan the **QR code** with the camera, or open the shown
    address (e.g. `http://192.168.1.5:8765`) and type the **6-digit PIN**.
+   It is **http, not https** — type it exactly as shown. If the Bridge
+   screen lists alternate addresses, try those too.
 4. Compare the **verification code** on both screens and tap **Approve**
    on the phone. The web player opens — artwork, seek, transport, shuffle,
    repeat, volume, like, speed and Up Next queue, live from your phone.
@@ -130,6 +132,13 @@ sniffing traffic, replaying requests, or reusing a screenshot of your QR.
   name (SSID). Guest networks and "AP/client isolation" in router settings
   block device-to-device traffic — disable isolation or use the phone
   hotspot. No laptop firewall change is needed: the laptop is the client.
+  Quick check from the laptop: `ping <phone-address>` — if ping times out,
+  the network is blocking device-to-device traffic, not the app.
+- **v1.4.1 connectivity fix:** Bridge now only ever shows Wi-Fi/hotspot
+  addresses (never a mobile-data/carrier address, which no laptop can
+  reach), listens on all local addresses, lists alternates plus a
+  listening diagnostic on the Bridge screen, and says plainly when only
+  mobile data is available.
 - **Code expired:** codes live 60 seconds by design. Scan the fresh QR or
   type the current PIN.
 - **Browser asks for a tap before audio:** autoplay policy. Press play

@@ -68,6 +68,8 @@ fun BridgeScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     val isRunning by BridgeManager.isRunning.collectAsState()
     val url by BridgeManager.url.collectAsState()
+    val alternateUrls by BridgeManager.alternateUrls.collectAsState()
+    val diagnostic by BridgeManager.diagnostic.collectAsState()
     val qrContent by BridgeManager.qrContent.collectAsState()
     val pin by BridgeManager.pin.collectAsState()
     val secondsLeft by BridgeManager.secondsLeft.collectAsState()
@@ -230,11 +232,37 @@ fun BridgeScreen(onBack: () -> Unit) {
                 }
                 Spacer(Modifier.height(16.dp))
                 Text(
+                    "Type exactly this in your laptop browser (http, not https):",
+                    color = theme.textSecondary,
+                    fontSize = 13.sp,
+                    textAlign = TextAlign.Center
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
                     url ?: "",
                     color = theme.textPrimary,
-                    fontSize = 16.sp,
+                    fontSize = 18.sp,
                     fontWeight = FontWeight.Bold
                 )
+                if (alternateUrls.isNotEmpty()) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "If that doesn't load, try: " +
+                            alternateUrls.joinToString("  ·  "),
+                        color = theme.textSecondary,
+                        fontSize = 13.sp,
+                        textAlign = TextAlign.Center
+                    )
+                }
+                diagnostic?.let { line ->
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        line,
+                        color = theme.textSecondary,
+                        fontSize = 11.sp,
+                        textAlign = TextAlign.Center
+                    )
+                }
                 Spacer(Modifier.height(4.dp))
                 Text(
                     "PIN  ${pin ?: "------"}",

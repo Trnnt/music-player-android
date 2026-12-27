@@ -34,7 +34,6 @@ import java.io.InputStream
 import java.io.OutputStream
 import java.net.HttpURLConnection
 import java.net.Inet4Address
-import java.net.InetAddress
 import java.net.NetworkInterface
 import java.net.ServerSocket
 import java.net.Socket
@@ -118,6 +117,14 @@ object BridgeManager {
     private val _url = MutableStateFlow<String?>(null)
     val url = _url.asStateFlow()
 
+    /** Other valid Wi-Fi/hotspot URLs, shown if the primary doesn't load. */
+    private val _alternateUrls = MutableStateFlow<List<String>>(emptyList())
+    val alternateUrls = _alternateUrls.asStateFlow()
+
+    /** Plain-words connectivity self-check for the Bridge screen. */
+    private val _diagnostic = MutableStateFlow<String?>(null)
+    val diagnostic = _diagnostic.asStateFlow()
+
     private val _qrContent = MutableStateFlow<String?>(null)
     val qrContent = _qrContent.asStateFlow()
 
@@ -180,7 +187,7 @@ object BridgeManager {
 
     @Volatile private var appContext: Context? = null
     @Volatile private var serverSocket: ServerSocket? = null
-    @Volatile private var bindIp: String? = null
+    @Volatile private var primaryIp: String? = null
     @Volatile private var port: Int = BASE_PORT
     private var acceptThread: Thread? = null
     private val executor = Executors.newCachedThreadPool { runnable ->
@@ -208,10 +215,14 @@ object BridgeManager {
         appContext = context.applicationContext
         _error.value = null
 
-        val ip = findLanIp()
-        if (ip == null) {
-            _error.value = "No Wi-Fi network found. Connect this phone and your " +
-                "laptop to the same Wi-Fi (or turn on the phone hotspot), then try again."
+        val addresses = findLanAddresses()
+        if (addresses.isEmpty()) {
+            // Never fall back to a mobile-data (cellular/CGNAT) address:
+            // a laptop can never reach it. Say so plainly instead.
+            _error.value = "No Wi-Fi or hotspot address found. Mobile data " +
+                "alone cannot host Bridge — connect this phone to Wi-Fi " +
+                "(same network as your laptop) or turn on the phone " +
+                "hotspot and join it from the laptop, then try again."
             return
         }
 
@@ -219,7 +230,11 @@ object BridgeManager {
         var chosenPort = BASE_PORT
         for (candidate in BASE_PORT until BASE_PORT + 10) {
             try {
-                socket = ServerSocket(candidate, 50, InetAddress.getByName(ip))
+                // Wildcard bind (0.0.0.0): reachable on every Wi-Fi/hotspot
+                // address the phone has, so one wrong address guess can no
+                // longer make Bridge unreachable. The private-LAN client-IP
+                // check in handleClient keeps the security model unchanged.
+                socket = ServerSocket(candidate, 50)
                 chosenPort = candidate
                 break
             } catch (e: Exception) {
@@ -233,10 +248,9 @@ object BridgeManager {
         }
 
         serverSocket = socket
-        bindIp = ip
         port = chosenPort
         _isRunning.value = true
-        _url.value = "http://$ip:$chosenPort"
+        publishAddresses(addresses)
         rotatePairingMaterial()
         registerNsd(context, chosenPort)
         acquireMulticastLock(context)
@@ -280,6 +294,9 @@ object BridgeManager {
         pinFailures.clear()
         pinLockoutUntil.clear()
         _url.value = null
+        _alternateUrls.value = emptyList()
+        _diagnostic.value = null
+        primaryIp = null
         _qrContent.value = null
         _pin.value = null
         _secondsLeft.value = 0
@@ -414,65 +431,101 @@ object BridgeManager {
                 streamGrants.entries.removeIf { now > it.value.expiresAtMs }
                 if (changed) updateDevices()
 
-                // Wi-Fi IP change: rebind so the shown URL stays truthful.
+                // Wi-Fi/hotspot change: the wildcard socket keeps listening,
+                // so just refresh the shown URLs (and QR) to stay truthful.
                 if (++ipCheckCounter >= 5) {
                     ipCheckCounter = 0
-                    val ip = findLanIp()
-                    if (ip != null && ip != bindIp) {
-                        Log.w(TAG, "LAN IP changed, rebinding bridge")
-                        rebind(ip)
-                    }
+                    refreshAddresses()
                 }
             }
         }
     }
 
-    private fun rebind(newIp: String) {
-        val old = serverSocket
-        try {
-            val socket = ServerSocket(port, 50, InetAddress.getByName(newIp))
-            serverSocket = socket
-            bindIp = newIp
-            _url.value = "http://$newIp:$port"
-            try { old?.close() } catch (e: Exception) {}
-            acceptThread = Thread({ acceptLoop(socket) }, "muzik-bridge-accept").apply {
-                isDaemon = true
-                start()
-            }
-            rotatePairingMaterial()
-            _error.value = "Wi-Fi address changed — scan the new QR code to reconnect."
-        } catch (e: Exception) {
-            _error.value = "Wi-Fi changed and the Bridge could not restart. " +
-                "Turn it off and on again."
-            stop()
+    /** One reachable Wi-Fi/hotspot address of this phone. */
+    private data class LanAddress(val iface: String, val ip: String, val score: Int)
+
+    /** Publish primary/alternate URLs + diagnostic from discovered addresses. */
+    private fun publishAddresses(addresses: List<LanAddress>) {
+        val primary = addresses.first()
+        primaryIp = primary.ip
+        _url.value = "http://${primary.ip}:$port"
+        _alternateUrls.value = addresses.drop(1)
+            .map { "http://${it.ip}:$port" }
+            .distinct()
+        _diagnostic.value = "Listening on port $port · " +
+            addresses.joinToString(" · ") { "${it.iface} ${it.ip}" }
+    }
+
+    /**
+     * Re-scan LAN addresses while running. If the primary address changed
+     * (Wi-Fi reconnect, hotspot toggled), update the shown URL and rotate
+     * the pairing code so the QR never points at a dead address. Existing
+     * paired sessions keep working: the socket is wildcard-bound.
+     */
+    private fun refreshAddresses() {
+        val addresses = findLanAddresses()
+        if (addresses.isEmpty()) {
+            _diagnostic.value = "Listening on port $port · no Wi-Fi/hotspot " +
+                "address right now — reconnect Wi-Fi or hotspot."
+            return
+        }
+        val primaryChanged = addresses.first().ip != primaryIp
+        publishAddresses(addresses)
+        if (!primaryChanged &&
+            _error.value?.startsWith("Network address changed") == true
+        ) {
+            _error.value = null
+        }
+        if (primaryChanged) {
+            Log.w(TAG, "LAN address changed, refreshing Bridge URL/QR")
+            if (pendingSessionId == null) rotatePairingMaterial()
+            _error.value = "Network address changed — use the new address " +
+                "or QR code shown here to connect."
         }
     }
 
-    // ================= Network helpers =================
-
-    private fun findLanIp(): String? {
+    /**
+     * All Wi-Fi/hotspot addresses of this phone, best first.
+     *
+     * Whitelist approach (v1.4.1 fix): only known LAN interface families
+     * count — Wi-Fi client, hotspot/AP, Wi-Fi Direct, ethernet, USB
+     * tethering. Cellular (rmnet/ccmni/...) and VPN (tun/...) interfaces
+     * are excluded entirely: their 10.x carrier-NAT addresses look
+     * "private" but no laptop can ever reach them, and showing one made
+     * Bridge look broken in real testing.
+     */
+    private fun findLanAddresses(): List<LanAddress> {
         return try {
-            val candidates = mutableListOf<Pair<Int, String>>()
-            val interfaces = NetworkInterface.getNetworkInterfaces() ?: return null
+            val found = mutableListOf<LanAddress>()
+            val interfaces = NetworkInterface.getNetworkInterfaces() ?: return emptyList()
             for (iface in interfaces) {
                 if (!iface.isUp || iface.isLoopback) continue
+                val name = iface.name.lowercase()
+                val score = when {
+                    // Hotspot/AP first: when the hotspot is on, its gateway
+                    // address is the one the laptop can actually reach.
+                    name.startsWith("ap") || name.startsWith("swlan") ||
+                        name.startsWith("softap") || name.contains("hotspot") -> 0
+                    name.startsWith("wlan") || name.contains("wifi") -> 1
+                    name.startsWith("p2p") -> 2
+                    name.startsWith("eth") || name.startsWith("rndis") ||
+                        name.startsWith("usb") || name.startsWith("ncm") -> 3
+                    // Everything else (rmnet*, ccmni*, tun*, ppp*, clat*,
+                    // v4-*, dummy*, ...) is cellular/VPN/virtual: never a
+                    // Bridge address.
+                    else -> continue
+                }
                 for (addr in iface.inetAddresses) {
                     if (addr !is Inet4Address || addr.isLoopbackAddress) continue
                     val ip = addr.hostAddress ?: continue
                     if (!isPrivateIp(ip)) continue
-                    val name = iface.name.lowercase()
-                    val score = when {
-                        name.startsWith("wlan") -> 0
-                        name.startsWith("ap") || name.contains("hotspot") -> 1
-                        name.startsWith("eth") -> 2
-                        else -> 3
-                    }
-                    candidates.add(score to ip)
+                    found.add(LanAddress(name, ip, score))
                 }
             }
-            candidates.minByOrNull { it.first }?.second
+            found.sortedWith(compareBy({ it.score }, { it.iface }, { it.ip }))
+                .distinctBy { it.ip }
         } catch (e: Exception) {
-            null
+            emptyList()
         }
     }
 
