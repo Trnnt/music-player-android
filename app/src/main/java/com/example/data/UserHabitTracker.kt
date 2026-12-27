@@ -7,24 +7,15 @@ object UserHabitTracker {
     private const val PREFS_NAME = "music_player_habits"
     private const val TAG = "UserHabitTracker"
 
-    // Map song ID to primary mood category
+    // Coarse category from real metadata only (album/title keywords).
+    // No demo catalog, no invented genres for songs we know nothing about.
     fun getSongCategory(song: Song): String {
-        return when (song.id) {
-            1 -> "Chill"       // Dreams
-            2 -> "Acoustic"    // Horizon
-            3 -> "Bright"      // Day Light
-            4 -> "Retro"       // Cassette
-            5 -> "Dark"        // Crimson
-            6 -> "Melancholy"  // Forgotten
-            7 -> "Cinematic"   // Phantom
-            8 -> "Energetic"   // One Week Last
-            1001 -> "Chill"      // Ethereal Journey
-            1002 -> "Retro"      // Synthwave Sunset
-            1003 -> "Cosmic"     // Cosmic Horizon
-            1004 -> "Cyberpunk"  // Cyberpunk Rain
-            1005 -> "Acoustic"   // Acoustic Breeze
-            1006 -> "Ambient"    // Deep Ocean Echo
-            1007 -> "Jazz"       // Neo-Soul Lounge
+        val text = (song.title + " " + song.album).lowercase()
+        return when {
+            "lofi" in text || "lo-fi" in text || "chill" in text -> "Chill"
+            "acoustic" in text || "unplugged" in text -> "Acoustic"
+            "remix" in text || "dj " in text -> "Energetic"
+            "instrumental" in text || "ambient" in text -> "Ambient"
             else -> "General"
         }
     }

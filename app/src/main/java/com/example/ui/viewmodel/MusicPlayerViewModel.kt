@@ -339,6 +339,12 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun downloadSong(context: Context, song: Song) {
+        if (com.example.BuildConfig.STORE_SAFE_MODE) {
+            try {
+                android.widget.Toast.makeText(context, "Downloads are disabled in store-safe mode.", android.widget.Toast.LENGTH_SHORT).show()
+            } catch (t: Throwable) {}
+            return
+        }
         val uriStr = song.contentUri ?: return
         if (!uriStr.startsWith("jiosaavn://") && !uriStr.startsWith("http")) {
             try {
@@ -624,6 +630,10 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun playSong(song: Song) {
+        // Direct play starts fresh: a stale Up Next queue from an earlier
+        // list must not hijack what plays next (felt like random playback).
+        MusicPlayerManager.clearQueue()
+        MusicPlayerManager.setShuffle(false)
         MusicPlayerManager.playSong(song)
         syncStateToCloud()
     }
@@ -840,7 +850,7 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
-    // --- Spotify-style queue / repeat / speed / context playback ---
+    // --- Modern queue / repeat / speed / context playback ---
     fun addToQueue(song: Song) = MusicPlayerManager.addToQueue(song)
     fun removeFromQueue(index: Int) = MusicPlayerManager.removeFromQueue(index)
     fun moveQueueItem(from: Int, to: Int) = MusicPlayerManager.moveQueueItem(from, to)
@@ -858,10 +868,16 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
     ) {
         if (contextSongs.isEmpty()) return
         MusicPlayerManager.setContextLabel(label)
+        // Sequential by default: play the visible list in order from the
+        // tapped track (track 3 -> next is track 4). Shuffle only when the
+        // user explicitly tapped a shuffle control, and then the shuffle
+        // icon state shows it. No wrap-around tail: after the last track,
+        // playback stops unless repeat is on.
+        MusicPlayerManager.setShuffle(shuffle)
         val ordered = if (shuffle) contextSongs.shuffled() else contextSongs
         val start = if (shuffle) 0 else startIndex.coerceIn(ordered.indices)
         val head = ordered[start]
-        val tail = ordered.drop(start + 1) + ordered.take(start)
+        val tail = ordered.drop(start + 1)
         MusicPlayerManager.setQueue(tail)
         MusicPlayerManager.playSong(head)
         syncStateToCloud()

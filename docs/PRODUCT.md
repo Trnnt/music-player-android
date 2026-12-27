@@ -148,3 +148,27 @@ assets, branding, or exact layouts.
   controls, readable at a glance. On-device screenshot from Nishant is the
   final visual proof for each release.
 - Existing features are preserved unless Nishant says otherwise.
+
+## v1.4 — Sequential playback, clean player, production cleanup (2026-12-27)
+
+From Nishant's on-device v1.2 screenshot feedback:
+- Sage Insight removed from the Now Playing surface; it lives only inside
+  Sage Tools. Player ends cleanly.
+- Sequential playback fixed. Root causes: context queue wrapped around
+  (last track -> earlier tracks), a stale Up Next queue from a previous list
+  hijacked "next" after direct plays, and repeat-all was the default.
+  Now: shuffle OFF by default everywhere, next/prev/auto-advance follow the
+  visible list order exactly (track 3 -> track 4), shuffle only via explicit
+  shuffle controls with obvious icon state, repeat off by default, direct
+  play clears stale queue.
+- Singer video background: no licensed per-song video source exists and
+  hidden/background YouTube video breaks YouTube rules, so MuZik ships the
+  compliant maximum — Living Canvas + supplied canvasVideoUrl loops, plus
+  "Watch official video" in Sage Tools (opens YouTube visibly, pauses MuZik).
+  A real licensed canvas catalog needs label deals + artist pipeline;
+  see docs/LAUNCH.md.
+- Production cleanup: demo songs/fake artists/stock artwork removed, mock
+  recommendations replaced with real habit-based mixes, borrowed product
+  names removed from UI and code (ui/player), app label "MuZik", developer
+  credit + version in Profile, store-safe build flag, docs/LAUNCH.md with
+  the honest public-launch blocker (unlicensed catalog) and safe paths.

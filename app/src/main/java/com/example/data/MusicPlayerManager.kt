@@ -161,7 +161,7 @@ object MusicPlayerManager {
     private val _volume = MutableStateFlow(0.8f)
     val volume = _volume.asStateFlow()
 
-    // --- Spotify-style Up Next queue (explicit, plays before the normal list order) ---
+    // --- Up Next queue (explicit, plays before the normal list order) ---
     private val _queue = MutableStateFlow<List<Song>>(emptyList())
     val queue = _queue.asStateFlow()
 
@@ -413,6 +413,12 @@ object MusicPlayerManager {
         _isShuffle.value = !_isShuffle.value
     }
 
+    /** Explicit shuffle state. Sequential playback is the default everywhere;
+     *  shuffle turns on only when the user taps a shuffle control. */
+    fun setShuffle(enabled: Boolean) {
+        _isShuffle.value = enabled
+    }
+
     fun setQueue(songs: List<Song>) { _queue.value = songs }
 
     fun addToQueue(song: Song) { _queue.value = _queue.value + song }
@@ -540,31 +546,6 @@ object MusicPlayerManager {
     private val _searchQuery = MutableStateFlow("")
     val searchQuery = _searchQuery.asStateFlow()
 
-    // 8 fallback songs with streamable mock URLs
-    private val defaultMockSongs = listOf(
-        Song(1, "Dreams", "Miles, Esther", "#C8C8D0", "https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3", 372, imageUrl = "https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=300&q=80"),
-        Song(2, "Horizon", "Kristin", "#D4C5A0", "https://www.soundhelix.com/examples/mp3/SoundHelix-Song-2.mp3", 425, imageUrl = "https://images.unsplash.com/photo-1470225620780-dba8ba36b745?w=300&q=80"),
-        Song(3, "Day Light", "Kernin Joki", "#2A2A2A", "https://www.soundhelix.com/examples/mp3/SoundHelix-Song-3.mp3", 344, imageUrl = "https://images.unsplash.com/photo-1498038432885-c6f3f1b912ee?w=300&q=80"),
-        Song(4, "Cassette", "Black, Marvin", "#888888", "https://www.soundhelix.com/examples/mp3/SoundHelix-Song-4.mp3", 302, imageUrl = "https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=300&q=80"),
-        Song(5, "Crimson", "Henry, Arthur", "#8B4040", "https://www.soundhelix.com/examples/mp3/SoundHelix-Song-5.mp3", 362, imageUrl = "https://images.unsplash.com/photo-1507838153414-b4b713384a76?w=300&q=80"),
-        Song(6, "Forgotten", "Nguyen, Shine", "#A0A8B8", "https://www.soundhelix.com/examples/mp3/SoundHelix-Song-6.mp3", 338, imageUrl = "https://images.unsplash.com/photo-1511379938547-c1f69419868d?w=300&q=80"),
-        Song(7, "Phantom", "Sullivan", "#606070", "https://www.soundhelix.com/examples/mp3/SoundHelix-Song-7.mp3", 328, imageUrl = "https://images.unsplash.com/photo-1459749411175-04bf5292ceea?w=300&q=80"),
-        Song(8, "One Week Last", "Justin Bibber", "#1A1A1A", "https://www.soundhelix.com/examples/mp3/SoundHelix-Song-8.mp3", 318, imageUrl = "https://images.unsplash.com/photo-1516450360452-9312f5e86fc7?w=300&q=80")
-    )
-
-    // A rich collection of online songs for searchable streaming
-    val onlineDatabase = listOf(
-        Song(1001, "Ethereal Journey", "Chill Out Records", "#6C5B7B", "https://www.soundhelix.com/examples/mp3/SoundHelix-Song-9.mp3", 372, imageUrl = "https://images.unsplash.com/photo-1446776811953-b23d57bd21aa?w=300&q=80"),
-        Song(1002, "Synthwave Sunset", "Retro Beats", "#D4C5A0", "https://www.soundhelix.com/examples/mp3/SoundHelix-Song-10.mp3", 425, imageUrl = "https://images.unsplash.com/photo-1508700115892-45ecd05ae2ad?w=300&q=80"),
-        Song(1003, "Cosmic Horizon", "Skyline Trio", "#8B4040", "https://www.soundhelix.com/examples/mp3/SoundHelix-Song-11.mp3", 302, imageUrl = "https://images.unsplash.com/photo-1451187580459-43490279c0fa?w=300&q=80"),
-        Song(1004, "Cyberpunk Rain", "Neon Hacker", "#1A1A1A", "https://www.soundhelix.com/examples/mp3/SoundHelix-Song-12.mp3", 318, imageUrl = "https://images.unsplash.com/photo-1515621061946-eff1c2a352bd?w=300&q=80"),
-        Song(1005, "Acoustic Breeze", "Wood Cabin Collective", "#A0A8B8", "https://www.soundhelix.com/examples/mp3/SoundHelix-Song-13.mp3", 286, imageUrl = "https://images.unsplash.com/photo-1452421820064-e70a9a86b09e?w=300&q=80"),
-        Song(1006, "Deep Ocean Echo", "Submarine Ambient", "#4A6E8A", "https://www.soundhelix.com/examples/mp3/SoundHelix-Song-14.mp3", 384, imageUrl = "https://images.unsplash.com/photo-1507525428034-b723cf961d3e?w=300&q=80"),
-        Song(1007, "Neo-Soul Lounge", "Urban Groove", "#888888", "https://www.soundhelix.com/examples/mp3/SoundHelix-Song-15.mp3", 375, imageUrl = "https://images.unsplash.com/photo-1486591978090-58e619d37fe7?w=300&q=80")
-    )
-
-    private var isInitialized = false
-
     fun initialize(context: Context) {
         appContext = context.applicationContext
         audioManager = context.applicationContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
@@ -590,7 +571,7 @@ object MusicPlayerManager {
         
         // Populate default songs originally
         if (_songs.value.isEmpty()) {
-            _songs.value = defaultMockSongs
+            _songs.value = emptyList() // honest empty library until the user adds music
         }
         startPlaybackTimer()
     }
@@ -655,7 +636,7 @@ object MusicPlayerManager {
 
     fun setSongs(songList: List<Song>) {
         if (songList.isEmpty()) {
-            _songs.value = defaultMockSongs
+            _songs.value = emptyList() // honest empty library until the user adds music
         } else {
             _songs.value = songList
         }
@@ -1139,7 +1120,7 @@ object MusicPlayerManager {
             return
         }
 
-        // Explicit Up Next queue wins over shuffle/list order (Spotify behaviour).
+        // Explicit Up Next queue wins over shuffle/list order.
         if (_queue.value.isNotEmpty()) {
             val nextQueued = _queue.value.first()
             _queue.value = _queue.value.drop(1)

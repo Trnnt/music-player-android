@@ -98,23 +98,23 @@ import com.example.ui.components.GreatSageAnalyzerDialog
 import com.example.ui.components.SleepTimerPanel
 import com.example.ui.components.ThemeSelectionPanel
 import com.example.ui.components.VoiceAssistantPanel
-import com.example.ui.spotify.Artwork
-import com.example.ui.spotify.BottomSheetOverlay
-import com.example.ui.spotify.LikedSongsArtwork
-import com.example.ui.spotify.MenuItemRow
-import com.example.ui.spotify.PlaylistArtwork
-import com.example.ui.spotify.SongActions
-import com.example.ui.spotify.SpotifyAlbumScreen
-import com.example.ui.spotify.SpotifyArtistScreen
-import com.example.ui.spotify.SpotifyBottomNav
-import com.example.ui.spotify.SpotifyHomeScreen
-import com.example.ui.spotify.SpotifyLibraryScreen
-import com.example.ui.spotify.SpotifyMiniPlayer
-import com.example.ui.spotify.SpotifyNowPlaying
-import com.example.ui.spotify.SpotifyPlaylistScreen
-import com.example.ui.spotify.SpotifyProfileScreen
-import com.example.ui.spotify.SpotifySearchScreen
-import com.example.ui.spotify.SpotifyTab
+import com.example.ui.player.Artwork
+import com.example.ui.player.BottomSheetOverlay
+import com.example.ui.player.LikedSongsArtwork
+import com.example.ui.player.MenuItemRow
+import com.example.ui.player.PlaylistArtwork
+import com.example.ui.player.SongActions
+import com.example.ui.player.PlayerAlbumScreen
+import com.example.ui.player.PlayerArtistScreen
+import com.example.ui.player.PlayerBottomNav
+import com.example.ui.player.PlayerHomeScreen
+import com.example.ui.player.PlayerLibraryScreen
+import com.example.ui.player.PlayerMiniPlayer
+import com.example.ui.player.PlayerNowPlaying
+import com.example.ui.player.PlayerPlaylistScreen
+import com.example.ui.player.PlayerProfileScreen
+import com.example.ui.player.PlayerSearchScreen
+import com.example.ui.player.PlayerTab
 import com.example.ui.theme.DarkThemeColors
 import com.example.ui.theme.LightThemeColors
 import com.example.ui.theme.LocalPlayerTheme
@@ -139,7 +139,7 @@ private sealed interface Destination {
 }
 
 /**
- * Spotify-style shell for MuZik. All original features are preserved and
+ * Modern shell for MuZik. All original features are preserved and
  * reorganized: Great Sage mood mixes on Home, voice search in Search/profile,
  * equalizer + sleep timer in Now Playing/profile, Firebase in profile,
  * themes in profile, dynamic notch pill on top, vinyl/arc visuals in
@@ -208,7 +208,7 @@ fun MainScreen(
     }
 
     // Navigation
-    var tab by remember { mutableStateOf(SpotifyTab.Home) }
+    var tab by remember { mutableStateOf(PlayerTab.Home) }
     var destination by remember { mutableStateOf<Destination?>(null) }
     var showNowPlaying by remember { mutableStateOf(false) }
 
@@ -346,8 +346,8 @@ fun MainScreen(
 
     BackHandler(enabled = showNowPlaying) { minimizeNowPlaying() }
     BackHandler(enabled = !showNowPlaying && destination != null) { destination = null }
-    BackHandler(enabled = !showNowPlaying && destination == null && tab != SpotifyTab.Home) {
-        tab = SpotifyTab.Home
+    BackHandler(enabled = !showNowPlaying && destination == null && tab != PlayerTab.Home) {
+        tab = PlayerTab.Home
     }
 
     // Permission launcher (original feature)
@@ -395,7 +395,7 @@ fun MainScreen(
                         voiceResultMsg = outcome.message
                         voiceSuccess = true
                         voiceStatus = "Searching"
-                        tab = SpotifyTab.Search
+                        tab = PlayerTab.Search
                         destination = null
                     }
                     is VoiceCommandResult.Error -> {
@@ -512,7 +512,7 @@ fun MainScreen(
                         // Hardware-keyboard shortcuts (original feature), but never
                         // steal keys while the user is typing in Search.
                         var handled = false
-                        if (keyEvent.type == KeyEventType.KeyDown && tab != SpotifyTab.Search) {
+                        if (keyEvent.type == KeyEventType.KeyDown && tab != PlayerTab.Search) {
                             when (keyEvent.key) {
                                 Key.Spacebar -> {
                                     viewModel.togglePlay()
@@ -536,7 +536,7 @@ fun MainScreen(
                     Box(modifier = Modifier.weight(1f)) {
                         val dest = destination
                         when {
-                            dest is Destination.Profile -> SpotifyProfileScreen(
+                            dest is Destination.Profile -> PlayerProfileScreen(
                                 userEmail = userEmail,
                                 firebaseStatus = firebaseStatus,
                                 themeName = currentPlayerTheme.name.lowercase()
@@ -563,7 +563,7 @@ fun MainScreen(
                             dest is Destination.Bridge -> BridgeScreen(
                                 onBack = { destination = null }
                             )
-                            dest is Destination.Liked -> SpotifyPlaylistScreen(
+                            dest is Destination.Liked -> PlayerPlaylistScreen(
                                 title = "Liked Songs",
                                 subtitle = "${likedSongs.size} songs",
                                 songs = likedSongs,
@@ -589,7 +589,7 @@ fun MainScreen(
                                 onMoreOptions = null,
                                 onAddSongs = {
                                     destination = null
-                                    tab = SpotifyTab.Search
+                                    tab = PlayerTab.Search
                                 }
                             )
                             dest is Destination.Playlist -> {
@@ -597,7 +597,7 @@ fun MainScreen(
                                 if (playlist == null) {
                                     LaunchedEffect(dest.id) { destination = null }
                                 } else {
-                                    SpotifyPlaylistScreen(
+                                    PlayerPlaylistScreen(
                                         title = playlist.name,
                                         subtitle = "Playlist · ${playlist.songs.size} songs",
                                         songs = playlist.songs,
@@ -627,7 +627,7 @@ fun MainScreen(
                                         onMoreOptions = { optionsPlaylist = playlist },
                                         onAddSongs = {
                                             destination = null
-                                            tab = SpotifyTab.Search
+                                            tab = PlayerTab.Search
                                         }
                                     )
                                 }
@@ -649,7 +649,7 @@ fun MainScreen(
                                             it.title.lowercase() + "|" + it.artist.lowercase()
                                         }
                                 }
-                                SpotifyArtistScreen(
+                                PlayerArtistScreen(
                                     artist = dest.name,
                                     songs = artistSongs,
                                     isFollowing = followedArtists.contains(dest.name),
@@ -681,7 +681,7 @@ fun MainScreen(
                                             it.title.lowercase() + "|" + it.artist.lowercase()
                                         }
                                 }
-                                SpotifyAlbumScreen(
+                                PlayerAlbumScreen(
                                     album = dest.name,
                                     songs = albumSongs,
                                     actions = actions,
@@ -692,7 +692,7 @@ fun MainScreen(
                                 )
                             }
                             else -> when (tab) {
-                                SpotifyTab.Home -> SpotifyHomeScreen(
+                                PlayerTab.Home -> PlayerHomeScreen(
                                     songs = songsList,
                                     recentlyPlayed = recentlyPlayed,
                                     continueListening = continueListening,
@@ -715,7 +715,7 @@ fun MainScreen(
                                     onVoice = { showVoiceAssistantSheet = true },
                                     onRefreshMood = { viewModel.fetchGeminiMoodSuggestions() },
                                     onMoodPlay = { rec ->
-                                        val catalog = songsList + MusicPlayerManager.onlineDatabase
+                                        val catalog = songsList
                                         val matches = catalog.filter {
                                             rec.matchingSongIds.contains(it.id)
                                         }.distinctBy { it.id }
@@ -724,7 +724,7 @@ fun MainScreen(
                                             viewModel.selectMoodFilter(rec)
                                         } else {
                                             viewModel.setSearchQuery(rec.name)
-                                            tab = SpotifyTab.Search
+                                            tab = PlayerTab.Search
                                         }
                                     },
                                     onOpenLiked = { destination = Destination.Liked },
@@ -733,7 +733,7 @@ fun MainScreen(
                                     },
                                     onGrantPermission = { requestLibraryPermission() }
                                 )
-                                SpotifyTab.Search -> SpotifySearchScreen(
+                                PlayerTab.Search -> PlayerSearchScreen(
                                     query = searchQuery,
                                     onQueryChange = { viewModel.setSearchQuery(it) },
                                     onSubmitSearch = { submitted ->
@@ -766,7 +766,7 @@ fun MainScreen(
                                         destination = Destination.Album(album)
                                     }
                                 )
-                                SpotifyTab.Library -> SpotifyLibraryScreen(
+                                PlayerTab.Library -> PlayerLibraryScreen(
                                     playlists = playlists,
                                     likedSongs = likedSongs,
                                     songs = songsList,
@@ -833,7 +833,7 @@ fun MainScreen(
                         exit = fadeOut(animationSpec = tween(250))
                     ) {
                         activeSong?.let { song ->
-                            SpotifyMiniPlayer(
+                            PlayerMiniPlayer(
                                 song = song,
                                 isPlaying = isPlaying,
                                 playbackStatus = playbackStatus,
@@ -852,7 +852,7 @@ fun MainScreen(
                     }
 
                     if (!showNowPlaying) {
-                        SpotifyBottomNav(
+                        PlayerBottomNav(
                             selected = tab,
                             onSelect = { selected ->
                                 tab = selected
@@ -880,7 +880,7 @@ fun MainScreen(
                     )
                 ) {
                     activeSong?.let { song ->
-                        SpotifyNowPlaying(
+                        PlayerNowPlaying(
                             song = song,
                             isPlaying = isPlaying,
                             currentTime = currentTime,
@@ -1405,7 +1405,7 @@ fun MainScreen(
                                     voiceResultMsg = outcome.message
                                     voiceSuccess = true
                                     voiceStatus = "Searching"
-                                    tab = SpotifyTab.Search
+                                    tab = PlayerTab.Search
                                     destination = null
                                 }
                                 is VoiceCommandResult.Error -> {

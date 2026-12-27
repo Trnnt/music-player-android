@@ -254,3 +254,22 @@ The repository implements a secure build-on-push workflow (`.github/workflows/bu
   controls, real artwork in the notification, audio-focus ducking for short
   prompts, pause-and-resume for calls, pause on headphone unplug, keeps playing
   when the app is swiped away.
+
+## v1.4 — Sequential playback + production cleanup (2026-12-27)
+
+- **Songs play in sequence.** Shuffle is off by default everywhere; tapping
+  track 3 of a list plays track 4 next, then 5, in visible order. Shuffle
+  only turns on from an explicit shuffle button (icon shows the state), and
+  repeat is off by default so playback stops at the end of the list.
+- **Cleaner player.** Sage Insight no longer sits on the Now Playing screen;
+  it's inside Sage Tools.
+- **Watch official video** (Sage Tools): opens the song's official video in
+  YouTube and pauses MuZik. Background video stays Living Canvas / supplied
+  canvas loops — MuZik never hides third-party video.
+- **Real product cleanup.** Demo songs, fake artists, stock artwork and mock
+  recommendations are gone. Mixes are built from your real listening
+  (Heavy Rotation, Recently Played, Liked Songs). Empty library shows an
+  honest empty state. App label is MuZik; Profile shows developer credit.
+- **Store-safe build flag** for a future Play launch without unlicensed
+  catalog streaming: `./gradlew bundleRelease -PmuzikStoreSafe=true`.
+  See `docs/LAUNCH.md` for the full checklist and launch paths.

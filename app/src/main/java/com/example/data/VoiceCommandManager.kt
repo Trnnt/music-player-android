@@ -87,7 +87,7 @@ object VoiceCommandManager {
 
         // Combine local songs and online songs to match
         val localSongs = MusicPlayerManager.songs.value
-        val onlineSongs = MusicPlayerManager.onlineDatabase
+        val onlineSongs = MusicPlayerManager.songs.value
         val allSongs = localSongs + onlineSongs
 
         // Target matching strategy:

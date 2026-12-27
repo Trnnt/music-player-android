@@ -319,7 +319,7 @@ fun GreatSageAnalyzerDialog(
                             onSetTreble(30f)
                             onSetVocal(45f)
                             onSetSurround(85f)
-                            Toast.makeText(context, "Great Sage: 'Predator' mode simulated. Deep resonance boosted.", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(context, "Predator preset applied: deep resonance boosted.", Toast.LENGTH_SHORT).show()
                             analyticLog = "Core Synchronized: PREDATOR BASS RECONFIG"
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = themeColors.primary.copy(alpha = 0.15f)),

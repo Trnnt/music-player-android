@@ -12,9 +12,9 @@ import androidx.compose.ui.platform.LocalContext
 
 private val DarkColorScheme =
   darkColorScheme(
-    primary = SpotifyGreen,
+    primary = PlayerGreen,
     onPrimary = androidx.compose.ui.graphics.Color.Black,
-    secondary = SpotifyGreenDark,
+    secondary = PlayerGreenDark,
     background = androidx.compose.ui.graphics.Color(0xFF121212),
     onBackground = androidx.compose.ui.graphics.Color.White,
     surface = androidx.compose.ui.graphics.Color(0xFF1F1F1F),
@@ -26,8 +26,8 @@ private val DarkColorScheme =
 private val LightColorScheme =
   lightColorScheme(
     primary = androidx.compose.ui.graphics.Color(0xFF148A3C),
-    secondary = SpotifyGreenDark,
-    tertiary = SpotifyGreen,
+    secondary = PlayerGreenDark,
+    tertiary = PlayerGreen,
 
     /* Other default colors to override
     background = Color(0xFFFFFBFE),

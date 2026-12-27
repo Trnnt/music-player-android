@@ -59,17 +59,15 @@ object GeminiMoodService {
     suspend fun fetchMoodRecommendations(context: Context): GeminiMoodResponse = withContext(Dispatchers.IO) {
         val apiKey = try { BuildConfig.GEMINI_API_KEY } catch (e: Throwable) { "" }
         if (apiKey.isEmpty() || apiKey == "AIzaSyDummyKeyValueHereForCompilation") {
-            Log.w(TAG, "Gemini API key is empty or dummy. Generating mock intelligent recommendation.")
-            return@withContext getMockRecommendations(context)
+            Log.i(TAG, "No Gemini API key configured; using on-device habit mixes.")
+            return@withContext getHabitRecommendations(context)
         }
 
         val (timePeriod, currentTimeText) = getTimeOfDayContext()
         val habitsSummary = UserHabitTracker.getListeningProfileSummary(context)
 
-        // Compile catalog of all possible songs (local + online)
-        val localSongs = MusicPlayerManager.songs.value
-        val onlineSongs = MusicPlayerManager.onlineDatabase
-        val allSongs = localSongs + onlineSongs
+        // Catalog = the user's real library only. No demo/fake songs.
+        val allSongs = MusicPlayerManager.songs.value
         val songsCatalogList = allSongs.distinctBy { it.id }.map { 
             "ID: ${it.id} | Title: ${it.title} | Artist: ${it.artist}"
         }.joinToString(separator = "\n")
@@ -131,19 +129,19 @@ object GeminiMoodService {
                 if (!response.isSuccessful) {
                     val errBody = response.body?.string() ?: "Empty body"
                     Log.e(TAG, "Gemini API request failed with status: ${response.code}, body: $errBody")
-                    return@withContext getMockRecommendations(context)
+                    return@withContext getHabitRecommendations(context)
                 }
 
                 val bodyStr = response.body?.string()
                 if (bodyStr.isNullOrEmpty()) {
                     Log.e(TAG, "Empty response body from Gemini API")
-                    return@withContext getMockRecommendations(context)
+                    return@withContext getHabitRecommendations(context)
                 }
 
                 val jsonResponse = JSONObject(bodyStr)
                 val candidates = jsonResponse.getJSONArray("candidates")
                 if (candidates.length() == 0) {
-                    return@withContext getMockRecommendations(context)
+                    return@withContext getHabitRecommendations(context)
                 }
                 
                 val textResponse = candidates.getJSONObject(0)
@@ -185,127 +183,91 @@ object GeminiMoodService {
                 return@withContext GeminiMoodResponse(greeting, recommendationsList)
             }
         } catch (e: Exception) {
-            Log.e(TAG, "Error executing Gemini REST call, fallback to mock AI recommendations: ${e.localizedMessage}")
-            return@withContext getMockRecommendations(context)
+            Log.e(TAG, "Gemini request failed; using on-device habit mixes: ${e.localizedMessage}")
+            return@withContext getHabitRecommendations(context)
         }
     }
 
-    private fun getMockRecommendations(context: Context): GeminiMoodResponse {
-        val (timePeriod, currentTimeText) = getTimeOfDayContext()
-        val habitsSummary = UserHabitTracker.getListeningProfileSummary(context)
-        Log.i(TAG, "Synthesizing Mock AI suggestions based on Time = $timePeriod and Profile = $habitsSummary")
+    /**
+     * On-device mixes built from the user's real listening history.
+     * Used when no Gemini API key is configured or a request fails.
+     * Honest by construction: every mix is your own songs, labelled by
+     * where the data came from. Empty library -> no mixes, no fake content.
+     */
+    private fun getHabitRecommendations(context: Context): GeminiMoodResponse {
+        val (timePeriod, _) = getTimeOfDayContext()
+        val library = MusicPlayerManager.songs.value
+        if (library.isEmpty()) {
+            return GeminiMoodResponse(
+                greeting = "Your library is empty. Add music from your device or search online, and mixes will be built from what you actually play.",
+                recommendations = emptyList()
+            )
+        }
+        val byId = library.associateBy { it.id }
+        val mixes = mutableListOf<MoodRecommendation>()
 
-        val greeting = "Notice. Current Time $currentTimeText coincides with $timePeriod. Based on typical play behavior, Great Sage has compiled optimal harmonic profiles."
-
-        val localSongs = MusicPlayerManager.songs.value
-        val onlineSongs = MusicPlayerManager.onlineDatabase
-        val allSongs = localSongs + onlineSongs
-
-        val recs = when (timePeriod) {
-            "Morning 🌅" -> listOf(
+        val heavyRotation = library
+            .map { it to UserHabitTracker.getSongPlayCount(context, it.id) }
+            .filter { it.second > 0 }
+            .sortedByDescending { it.second }
+            .take(12)
+        if (heavyRotation.isNotEmpty()) {
+            mixes.add(
                 MoodRecommendation(
-                    name = "Serene Sunrise",
-                    description = "Gentle morning ambient acoustic vibrations to restore magicule balance.",
-                    emoji = "🌅",
-                    colorHex = "#2E7D32",
-                    matchingSongIds = listOf(1, 2, 1005)
-                ),
-                MoodRecommendation(
-                    name = "Acoustic Daylight",
-                    description = "Warm folk strings matching your active morning daylight cycle.",
-                    emoji = "🌱",
-                    colorHex = "#D4C5A0",
-                    matchingSongIds = listOf(2, 3, 1005)
-                ),
-                MoodRecommendation(
-                    name = "Ethereal Journey",
-                    description = "Spiritual synthwaves to heighten spatial acuity and focus.",
-                    emoji = "🌌",
-                    colorHex = "#6C5B7B",
-                    matchingSongIds = listOf(1, 1001, 1006)
+                    name = "Heavy Rotation",
+                    description = "Your most-played songs on this device.",
+                    emoji = "🔁",
+                    colorHex = "#1DB954",
+                    matchingSongIds = heavyRotation.map { it.first.id }
                 )
             )
-            "Afternoon ☀️" -> listOf(
+        }
+
+        val recent = MusicPlayerManager.recentlyPlayed.value
+            .mapNotNull { byId[it.id] }
+            .distinctBy { it.id }
+            .take(12)
+        if (recent.isNotEmpty()) {
+            mixes.add(
                 MoodRecommendation(
-                    name = "Energetic Slime Drive",
-                    description = "Uplifting, bright rhythmic beats to power through the midday tasks.",
-                    emoji = "⚡",
+                    name = "Recently Played",
+                    description = "Pick up where you left off.",
+                    emoji = "🕘",
+                    colorHex = "#3D5AFE",
+                    matchingSongIds = recent.map { it.id }
+                )
+            )
+        }
+
+        val likedIds = MusicPlayerManager.favorites.value
+        val liked = library.filter { it.id in likedIds }.take(12)
+        if (liked.isNotEmpty()) {
+            mixes.add(
+                MoodRecommendation(
+                    name = "Liked Songs Mix",
+                    description = "Built from the songs you liked.",
+                    emoji = "💚",
+                    colorHex = "#E040FB",
+                    matchingSongIds = liked.map { it.id }
+                )
+            )
+        }
+
+        if (mixes.isEmpty()) {
+            mixes.add(
+                MoodRecommendation(
+                    name = "From Your Library",
+                    description = "Everything in your library, in order.",
+                    emoji = "🎵",
                     colorHex = "#00B0FF",
-                    matchingSongIds = listOf(3, 8, 1002)
-                ),
-                MoodRecommendation(
-                    name = "Deep Ocean Lounge",
-                    description = "Relaxed afternoon beats with deep low frequency filter sweeps.",
-                    emoji = "🌊",
-                    colorHex = "#4A6E8A",
-                    matchingSongIds = listOf(1006, 1007, 4)
-                ),
-                MoodRecommendation(
-                    name = "Retro Nostalgia",
-                    description = "Warm analog tape-saturation vibes perfect with afternoon coffee.",
-                    emoji = "💾",
-                    colorHex = "#888888",
-                    matchingSongIds = listOf(4, 1002, 6)
-                )
-            )
-            "Evening 🌆" -> listOf(
-                MoodRecommendation(
-                    name = "Synthwave Sunset",
-                    description = "Vibrant synth chords mirroring dusk sunset horizons.",
-                    emoji = "🌆",
-                    colorHex = "#D4C5A0",
-                    matchingSongIds = listOf(1002, 1003, 1)
-                ),
-                MoodRecommendation(
-                    name = "Neo-Soul Haven",
-                    description = "Smooth rhythm & blues lounge to winding down after intense focus.",
-                    emoji = "🍷",
-                    colorHex = "#8B4040",
-                    matchingSongIds = listOf(1007, 5, 2)
-                ),
-                MoodRecommendation(
-                    name = "Cinematic Introspection",
-                    description = "Mysterious cinematic sound tracks to heighten visual imagination.",
-                    emoji = "🎭",
-                    colorHex = "#606070",
-                    matchingSongIds = listOf(7, 5, 1003)
-                )
-            )
-            else -> listOf( // Night
-                MoodRecommendation(
-                    name = "Cyberpunk Rain",
-                    description = "Neon night cyber beats blending rain sounds and synthetic keys.",
-                    emoji = "🌧️",
-                    colorHex = "#1A1A1A",
-                    matchingSongIds = listOf(1004, 1002, 7)
-                ),
-                MoodRecommendation(
-                    name = "Deep Dream Space",
-                    description = "Ultimate relaxation field. Ambient sleep waves for resting phase.",
-                    emoji = "🌌",
-                    colorHex = "#6C5B7B",
-                    matchingSongIds = listOf(1, 6, 1001, 1006)
-                ),
-                MoodRecommendation(
-                    name = "Melancholy Echoes",
-                    description = "Somber yet beautiful minor scales for late night thoughts.",
-                    emoji = "🖤",
-                    colorHex = "#A0A8B8",
-                    matchingSongIds = listOf(6, 7, 5)
+                    matchingSongIds = library.take(12).map { it.id }
                 )
             )
         }
 
-        // Filter recommended songs that actually exist in allSongs list to prevent errors
-        val validRecs = recs.map { rec ->
-            val filterIds = rec.matchingSongIds.filter { id -> allSongs.any { it.id == id } }
-            if (filterIds.isEmpty()) {
-                rec.copy(matchingSongIds = listOf(allSongs.first().id))
-            } else {
-                rec.copy(matchingSongIds = filterIds)
-            }
-        }
-
-        return GeminiMoodResponse(greeting, validRecs)
+        return GeminiMoodResponse(
+            greeting = "$timePeriod mixes from your own listening on this device.",
+            recommendations = mixes
+        )
     }
 }

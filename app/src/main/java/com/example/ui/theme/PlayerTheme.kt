@@ -21,9 +21,9 @@ data class PlayerThemeColors(
     val isDark: Boolean
 )
 
-// Spotify-style design tokens (MuZik branding; green accent, near-black surfaces).
-val SpotifyGreen = Color(0xFF1ED760)
-val SpotifyGreenDark = Color(0xFF1DB954)
+// Modern design tokens (MuZik branding; green accent, near-black surfaces).
+val PlayerGreen = Color(0xFF1ED760)
+val PlayerGreenDark = Color(0xFF1DB954)
 
 val LightThemeColors = PlayerThemeColors(
     background = Color(0xFFFFFFFF),
@@ -42,7 +42,7 @@ val DarkThemeColors = PlayerThemeColors(
     surface = Color(0xFF2A2A2A),
     textPrimary = Color(0xFFFFFFFF),
     textSecondary = Color(0xFFB3B3B3),
-    primary = SpotifyGreen,
+    primary = PlayerGreen,
     cardBg = Color(0xFF1F1F1F),
     bottomNavBg = Color(0xFF000000),
     panelBg = Color(0xFF282828),
@@ -54,7 +54,7 @@ val MidnightThemeColors = PlayerThemeColors(
     surface = Color(0xFF1A1A1A),
     textPrimary = Color(0xFFFFFFFF),
     textSecondary = Color(0xFFB3B3B3),
-    primary = SpotifyGreen,
+    primary = PlayerGreen,
     cardBg = Color(0xFF121212),
     bottomNavBg = Color(0xFF000000),
     panelBg = Color(0xFF1A1A1A),

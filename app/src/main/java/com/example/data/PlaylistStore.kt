@@ -16,7 +16,7 @@ data class UserPlaylist(
 }
 
 /**
- * Local persistence for Spotify-style library data: user playlists,
+ * Local persistence for Modern library data: user playlists,
  * recent searches and followed artists. SharedPreferences + JSON,
  * matching the existing UserHabitTracker pattern (no new dependencies).
  */

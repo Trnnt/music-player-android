@@ -14,8 +14,13 @@ android {
     applicationId = "com.aistudio.greatsageaudio.knqzwp"
     minSdk = 24
     targetSdk = 36
-    versionCode = 4
-    versionName = "1.3"
+    versionCode = 5
+    versionName = "1.4"
+    // Store-safe mode (Play Store build): local library + Bridge + player
+    // only; unlicensed catalog streaming/downloads compiled off.
+    // Build with: ./gradlew bundleRelease -PmuzikStoreSafe=true
+    val storeSafe = (project.findProperty("muzikStoreSafe") as? String)?.toBoolean() ?: false
+    buildConfigField("boolean", "STORE_SAFE_MODE", storeSafe.toString())
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

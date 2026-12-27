@@ -26,10 +26,10 @@ object AudioVisualizerHelper {
     val frequencies = _frequencies.asStateFlow()
 
     private val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
-    private var simulationJob: Job? = null
+    private var pulseJob: Job? = null
 
     init {
-        startSimulation()
+        startPulse()
     }
 
     fun onAudioSessionChanged(context: Context?, audioSessionId: Int) {
@@ -39,9 +39,10 @@ object AudioVisualizerHelper {
 
         releaseVisualizer()
         
-        // Always run simulated high-fidelity visualizer to ensure 100% compatibility, stability,
-        // user privacy, and prevent AppOps (CONTROL_AUDIO_PARTIAL) checks in virtual environments.
-        startSimulation()
+        // Ambient pulse animation (not audio analysis): a real FFT visualizer
+        // needs RECORD_AUDIO permission, which MuZik deliberately does not
+        // request. Nothing in the UI claims this measures the audio.
+        startPulse()
     }
 
     fun triggerPermissionGranted(context: Context) {
@@ -110,9 +111,9 @@ object AudioVisualizerHelper {
         _frequencies.value = bands
     }
 
-    private fun startSimulation() {
-        if (simulationJob != null && simulationJob?.isActive == true) return
-        simulationJob = scope.launch {
+    private fun startPulse() {
+        if (pulseJob != null && pulseJob?.isActive == true) return
+        pulseJob = scope.launch {
             var wavePhase = 0f
             var fftPhase = 0f
             
@@ -184,8 +185,8 @@ object AudioVisualizerHelper {
         }
     }
 
-    private fun stopSimulation() {
-        simulationJob?.cancel()
-        simulationJob = null
+    private fun stopPulse() {
+        pulseJob?.cancel()
+        pulseJob = null
     }
 }

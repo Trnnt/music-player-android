@@ -254,8 +254,8 @@ fun VoiceAssistantPanel(
                 )
 
                 val suggestions = listOf(
-                    "Play Ethereal Journey" to "🎵 Play Ethereal Journey",
-                    "Play Synthwave Sunset" to "🌅 Play Synthwave Sunset",
+                    "Play Liked Songs" to "🎵 Play Liked Songs",
+                    "Play My Library" to "🌅 Play My Library",
                     "Skip Track" to "⏭️ Skip Track / Next Song",
                     "Intelligent Shuffle" to "🔀 Intelligent Shuffle Mode"
                 )
