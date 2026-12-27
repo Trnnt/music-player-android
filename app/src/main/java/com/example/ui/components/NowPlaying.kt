@@ -40,6 +40,9 @@ import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material3.IconButton
 
 @Composable
 fun NowPlaying(
@@ -91,36 +94,6 @@ fun NowPlaying(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .pointerInput(Unit) {
-                    detectDragGestures(
-                        onDragStart = {
-                            dragAccumX = 0f
-                            dragAccumY = 0f
-                        },
-                        onDragEnd = {
-                            if (kotlin.math.abs(dragAccumX) > kotlin.math.abs(dragAccumY)) {
-                                // Horizontal Swipe priority
-                                if (dragAccumX < -150f) {
-                                    // Swipe left -> Skip to next track
-                                    onNextClick()
-                                } else if (dragAccumX > 150f) {
-                                    // Swipe right -> Return to previous track
-                                    onPrevClick()
-                                }
-                            } else {
-                                // Vertical Swipe priority
-                                if (dragAccumY > 100f) {
-                                    onMinimize()
-                                }
-                            }
-                        },
-                        onDrag = { change, dragAmount ->
-                            change.consume()
-                            dragAccumX += dragAmount.x
-                            dragAccumY += dragAmount.y
-                        }
-                    )
-                }
                 .statusBarsPadding()
                 .navigationBarsPadding()
         ) {
@@ -141,33 +114,49 @@ fun NowPlaying(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Back button "<"
-            Text(
-                text = "‹",
-                fontSize = 32.sp,
-                fontWeight = FontWeight.Light,
-                color = themeColors.textPrimary,
-                modifier = Modifier
-                    .clickable { onBackClick() }
-                    .padding(horizontal = 8.dp)
-            )
-
-            // Three dot menu button "···"
-            Text(
-                text = "···",
-                fontSize = 24.sp,
-                color = themeColors.textSecondary,
-                modifier = Modifier
-                    .clickable { onMenuClick() }
-                    .padding(horizontal = 8.dp)
-            )
+            IconButton(onClick = onBackClick, modifier = Modifier.size(48.dp)) {
+                Icon(
+                    Icons.Rounded.ArrowBack,
+                    contentDescription = "Back",
+                    tint = themeColors.textPrimary
+                )
+            }
+            IconButton(onClick = onMenuClick, modifier = Modifier.size(48.dp)) {
+                Icon(
+                    Icons.Rounded.MoreVert,
+                    contentDescription = "More options",
+                    tint = themeColors.textSecondary
+                )
+            }
         }
 
-        // TURNTABLE CARD
+        // TURNTABLE CARD (swipe gestures scoped to the card so seek/volume/
+        // buttons below are never consumed by the drag detector)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
+                .pointerInput(Unit) {
+                    detectDragGestures(
+                        onDragStart = {
+                            dragAccumX = 0f
+                            dragAccumY = 0f
+                        },
+                        onDragEnd = {
+                            if (kotlin.math.abs(dragAccumX) > kotlin.math.abs(dragAccumY)) {
+                                if (dragAccumX < -150f) onNextClick()
+                                else if (dragAccumX > 150f) onPrevClick()
+                            } else if (dragAccumY > 100f) {
+                                onMinimize()
+                            }
+                        },
+                        onDrag = { change, dragAmount ->
+                            change.consume()
+                            dragAccumX += dragAmount.x
+                            dragAccumY += dragAmount.y
+                        }
+                    )
+                }
                 .padding(horizontal = 16.dp, vertical = 8.dp)
                 .shadow(
                     elevation = 12.dp,
@@ -175,7 +164,7 @@ fun NowPlaying(
                     ambientColor = Color(0xFFAEAEC0).copy(alpha = 0.35f),
                     spotColor = Color(0xFFAEAEC0).copy(alpha = 0.35f)
                 )
-                .background(Color.White, RoundedCornerShape(28.dp))
+                .background(themeColors.cardBg, RoundedCornerShape(28.dp))
         ) {
             // Nested vinyl disc with arm
             VinylRecord(

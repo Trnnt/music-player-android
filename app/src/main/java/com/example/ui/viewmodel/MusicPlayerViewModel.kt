@@ -44,9 +44,9 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
     private val sharedPrefs = application.getSharedPreferences("PlayerPrefs", Context.MODE_PRIVATE)
     private val _currentPlayerTheme = MutableStateFlow(
         try {
-            PlayerTheme.valueOf(sharedPrefs.getString("app_theme", PlayerTheme.LIGHT.name) ?: PlayerTheme.LIGHT.name)
+            PlayerTheme.valueOf(sharedPrefs.getString("app_theme", PlayerTheme.DARK.name) ?: PlayerTheme.DARK.name)
         } catch (e: Exception) {
-            PlayerTheme.LIGHT
+            PlayerTheme.DARK
         }
     )
     val currentPlayerTheme = _currentPlayerTheme.asStateFlow()
@@ -73,6 +73,9 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
     val isSingleLoop = MusicPlayerManager.isSingleLoop
     val isShuffle = MusicPlayerManager.isShuffle
     val volume = MusicPlayerManager.volume
+    val queue = MusicPlayerManager.queue
+    val repeatMode = MusicPlayerManager.repeatMode
+    val playbackSpeed = MusicPlayerManager.playbackSpeed
 
     // Download states flow
     private val _downloadStates = MutableStateFlow<Map<Int, String>>(emptyMap())
@@ -234,7 +237,8 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
             MediaStore.Audio.Media.ARTIST,
             MediaStore.Audio.Media.DATE_ADDED,
             MediaStore.Audio.Media.DURATION,
-            MediaStore.Audio.Media.ALBUM_ID
+            MediaStore.Audio.Media.ALBUM_ID,
+            MediaStore.Audio.Media.ALBUM
         )
         
         val selection = "${MediaStore.Audio.Media.IS_MUSIC} != 0"
@@ -254,6 +258,7 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
                 val artistColumn = c.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST)
                 val durationColumn = c.getColumnIndex(MediaStore.Audio.Media.DURATION)
                 val albumIdColumn = c.getColumnIndex(MediaStore.Audio.Media.ALBUM_ID)
+                val albumColumn = c.getColumnIndex(MediaStore.Audio.Media.ALBUM)
                 
                 val beautifulColors = listOf("#C8C8D0", "#D4C5A0", "#2A2A2A", "#888888", "#8B4040", "#A0A8B8", "#606070", "#1A1A1A", "#4A6E8A", "#6C5B7B")
                 
@@ -291,7 +296,8 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
                             colorHex = colorHex,
                             contentUri = contentUri,
                             duration = durationSecs,
-                            imageUrl = artworkUri
+                            imageUrl = artworkUri,
+                            album = if (albumColumn != -1) (c.getString(albumColumn) ?: "") else ""
                         )
                     )
                 }
@@ -791,6 +797,27 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
                 _isMoodLoading.value = false
             }
         }
+    }
+
+    // --- Spotify-style queue / repeat / speed / context playback ---
+    fun addToQueue(song: Song) = MusicPlayerManager.addToQueue(song)
+    fun removeFromQueue(index: Int) = MusicPlayerManager.removeFromQueue(index)
+    fun moveQueueItem(from: Int, to: Int) = MusicPlayerManager.moveQueueItem(from, to)
+    fun clearQueue() = MusicPlayerManager.clearQueue()
+    fun playQueueItem(index: Int) { MusicPlayerManager.playQueueItem(index); syncStateToCloud() }
+    fun toggleRepeatMode() = MusicPlayerManager.toggleRepeatMode()
+    fun setPlaybackSpeed(speed: Float) = MusicPlayerManager.setPlaybackSpeed(speed)
+
+    /** Play a playlist/album/artist context: first track now, the rest become Up Next. */
+    fun playContext(contextSongs: List<Song>, startIndex: Int = 0, shuffle: Boolean = false) {
+        if (contextSongs.isEmpty()) return
+        val ordered = if (shuffle) contextSongs.shuffled() else contextSongs
+        val start = if (shuffle) 0 else startIndex.coerceIn(ordered.indices)
+        val head = ordered[start]
+        val tail = ordered.drop(start + 1) + ordered.take(start)
+        MusicPlayerManager.setQueue(tail)
+        MusicPlayerManager.playSong(head)
+        syncStateToCloud()
     }
 
     fun selectMoodFilter(recommendation: MoodRecommendation?) {

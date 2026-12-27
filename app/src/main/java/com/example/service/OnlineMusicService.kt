@@ -141,6 +141,11 @@ object OnlineMusicService {
                     val uniqueId = Math.abs(songId.hashCode())
                     val colorHex = beautifulColors[Math.abs(trackName.hashCode()) % beautifulColors.size]
                     
+                    val albumName = moreInfo.optString("album", "")
+                        .replace("&quot;", "\"")
+                        .replace("&amp;", "&")
+                        .replace("&#039;", "'")
+
                     songsList.add(
                         Song(
                             id = uniqueId,
@@ -149,7 +154,8 @@ object OnlineMusicService {
                             colorHex = colorHex,
                             contentUri = "jiosaavn://$encryptedMediaUrl",
                             duration = durationSecs,
-                            imageUrl = artworkUrl
+                            imageUrl = artworkUrl,
+                            album = albumName
                         )
                     )
                 }

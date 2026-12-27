@@ -2,6 +2,64 @@
 
 An advanced, enterprise-grade, AI-powered music player application for Android, built using **Kotlin**, **Jetpack Compose**, and **Clean MVVM Architecture**. The application seamlessly integrates high-performance local library indexing, a custom parallel JioSaavn API backend for full-length online streaming, Firebase-backed real-time multi-device synchronization, custom Digital Signal Processing (DSP) audio effects, and context-aware mood recommendations driven by the **Google Gemini API** ("Great Sage" Oracle).
 
+
+---
+
+## 🎧 Spotify-Style Experience (MuZik UI Overhaul)
+
+The app now uses a Spotify-style layout and flow while keeping every original
+MuZik/Great Sage feature. Branding stays MuZik — no Spotify logo, catalog, or
+account integration.
+
+**New Spotify-style UI & features**
+- Dark-first design system (near-black surfaces, green accent, rounded artwork,
+  48dp touch targets, accessibility labels). Light / Dark / Midnight themes are
+  still selectable in Profile → Theme; Dark is the first-run default.
+- Bottom navigation: **Home · Search · Your Library · Create**, with a
+  mini-player docked above it (artwork, like, play/pause, next, progress;
+  swipe on the song info for next/previous; tap to expand).
+- **Home:** greeting + profile, All/Music/Mixes filter chips, recently-played
+  2-column grid with Liked Songs pinned, "Made for you" Great Sage (Gemini)
+  mood mixes + Discover Weekly / Release Radar, "Jump back in", "Your top
+  mixes" per artist, your playlists, and recommended songs.
+- **Search:** Spotify-style search field, persisted recent searches, colorful
+  "Browse all" category tiles that run real JioSaavn searches, Top result card,
+  and All / Songs / Artists / Albums result filters with loading and
+  empty states.
+- **Your Library:** Playlists / Artists / Albums / Downloaded filter chips,
+  in-library search, Recents/Alphabetical sorting, list/grid toggle, pinned
+  Liked Songs, and full playlist CRUD (create, rename, delete, add/remove
+  songs) persisted on-device — including online tracks, stored as snapshots.
+- **Playlist / Liked Songs pages:** gradient header, large artwork,
+  download/share/options, shuffle + green play button, add-songs row.
+- **Artist & Album pages:** follow/unfollow artists (persisted), Popular
+  tracks, album collections. Album metadata now comes from both the device
+  library (MediaStore) and JioSaavn results.
+- **Now Playing:** large artwork with swipe-to-skip scoped to the artwork
+  (seek/volume/buttons are never hijacked), add-to-Liked-Songs, seek bar with
+  times, shuffle / previous / play / next / repeat (off · all · one), share,
+  sleep timer, equalizer, playback speed (0.5x–2x), volume, download state,
+  "About the artist" with Follow, Credits card, and an **Up Next queue**
+  (add to queue from any song menu; reorder, remove, clear, tap to play).
+  The original vinyl turntable and arc-carousel visuals remain available via
+  the album icon in Now Playing.
+- **Song context menus everywhere:** Play, Add to queue, Add to playlist,
+  Add/Remove Liked Songs, Download/Remove download, Share, Go to artist,
+  Go to album, Remove from this playlist.
+- **Profile / Settings:** account & Firebase cloud sync, theme, equalizer,
+  sleep timer, voice assistant, Great Sage analyzer, listening stats.
+
+**Everything original is preserved:** JioSaavn streaming/search, local device
+library, Firebase auth/sync, Gemini Great Sage mood recommendations + analyzer,
+voice commands/search, equalizer/DSP, sleep timer, downloads, favorites,
+shuffle/repeat/volume, crossfade, dynamic notch pill, habit tracking,
+notification service, keyboard shortcuts, `.env` secrets handling, and the
+GitHub Actions APK workflow.
+
+**Not included (needs Spotify's own service):** Spotify catalog/account,
+podcasts & audiobooks catalog, Spotify Connect, Jam, Wrapped, and synced
+lyrics (no lyrics data source in the current backend, so none is faked).
+
 ---
 
 ## 🚀 Architectural Overview & Engineering Highlights

@@ -11,13 +11,23 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.LocalContext
 
 private val DarkColorScheme =
-  darkColorScheme(primary = Purple80, secondary = PurpleGrey80, tertiary = Pink80)
+  darkColorScheme(
+    primary = SpotifyGreen,
+    onPrimary = androidx.compose.ui.graphics.Color.Black,
+    secondary = SpotifyGreenDark,
+    background = androidx.compose.ui.graphics.Color(0xFF121212),
+    onBackground = androidx.compose.ui.graphics.Color.White,
+    surface = androidx.compose.ui.graphics.Color(0xFF1F1F1F),
+    onSurface = androidx.compose.ui.graphics.Color.White,
+    surfaceVariant = androidx.compose.ui.graphics.Color(0xFF2A2A2A),
+    onSurfaceVariant = androidx.compose.ui.graphics.Color(0xFFB3B3B3),
+  )
 
 private val LightColorScheme =
   lightColorScheme(
-    primary = Purple40,
-    secondary = PurpleGrey40,
-    tertiary = Pink40,
+    primary = androidx.compose.ui.graphics.Color(0xFF148A3C),
+    secondary = SpotifyGreenDark,
+    tertiary = SpotifyGreen,
 
     /* Other default colors to override
     background = Color(0xFFFFFBFE),
@@ -34,7 +44,7 @@ private val LightColorScheme =
 fun MyApplicationTheme(
   darkTheme: Boolean = isSystemInDarkTheme(),
   // Dynamic color is available on Android 12+
-  dynamicColor: Boolean = true,
+  dynamicColor: Boolean = false,
   content: @Composable () -> Unit,
 ) {
   val colorScheme =

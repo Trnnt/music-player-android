@@ -21,13 +21,17 @@ data class PlayerThemeColors(
     val isDark: Boolean
 )
 
+// Spotify-style design tokens (MuZik branding; green accent, near-black surfaces).
+val SpotifyGreen = Color(0xFF1ED760)
+val SpotifyGreenDark = Color(0xFF1DB954)
+
 val LightThemeColors = PlayerThemeColors(
-    background = Color(0xFFFBFBFB),
-    surface = Color(0xFFEEEEEE),
-    textPrimary = Color(0xFF1A1A1A),
-    textSecondary = Color(0xFF9A9A9A),
-    primary = Color(0xFF0D3E8C),
-    cardBg = Color(0xFFF5F5FA),
+    background = Color(0xFFFFFFFF),
+    surface = Color(0xFFF0F0F0),
+    textPrimary = Color(0xFF121212),
+    textSecondary = Color(0xFF5A5A5A),
+    primary = Color(0xFF148A3C),
+    cardBg = Color(0xFFF6F6F6),
     bottomNavBg = Color.White,
     panelBg = Color.White,
     isDark = false
@@ -35,26 +39,26 @@ val LightThemeColors = PlayerThemeColors(
 
 val DarkThemeColors = PlayerThemeColors(
     background = Color(0xFF121212),
-    surface = Color(0xFF1E1E1E),
-    textPrimary = Color(0xFFF5F5F5),
-    textSecondary = Color(0xFF8A8A8A),
-    primary = Color(0xFF5A95FF),
-    cardBg = Color(0xFF242424),
-    bottomNavBg = Color(0xFF1A1A1A),
-    panelBg = Color(0xFF1E1E1E),
+    surface = Color(0xFF2A2A2A),
+    textPrimary = Color(0xFFFFFFFF),
+    textSecondary = Color(0xFFB3B3B3),
+    primary = SpotifyGreen,
+    cardBg = Color(0xFF1F1F1F),
+    bottomNavBg = Color(0xFF000000),
+    panelBg = Color(0xFF282828),
     isDark = true
 )
 
 val MidnightThemeColors = PlayerThemeColors(
     background = Color(0xFF000000),
-    surface = Color(0xFF0D0D11),
+    surface = Color(0xFF1A1A1A),
     textPrimary = Color(0xFFFFFFFF),
-    textSecondary = Color(0xFFE0E0E0),
-    primary = Color(0xFF00E5FF),
-    cardBg = Color(0xFF121216),
-    bottomNavBg = Color(0xFF0D0D11),
-    panelBg = Color(0xFF0D0D11),
+    textSecondary = Color(0xFFB3B3B3),
+    primary = SpotifyGreen,
+    cardBg = Color(0xFF121212),
+    bottomNavBg = Color(0xFF000000),
+    panelBg = Color(0xFF1A1A1A),
     isDark = true
 )
 
-val LocalPlayerTheme = compositionLocalOf { LightThemeColors }
+val LocalPlayerTheme = compositionLocalOf { DarkThemeColors }

@@ -109,6 +109,17 @@ object MusicPlayerManager {
     private val _volume = MutableStateFlow(0.8f)
     val volume = _volume.asStateFlow()
 
+    // --- Spotify-style Up Next queue (explicit, plays before the normal list order) ---
+    private val _queue = MutableStateFlow<List<Song>>(emptyList())
+    val queue = _queue.asStateFlow()
+
+    // Repeat: 0 = off, 1 = repeat all (original wrap-around behaviour), 2 = repeat one.
+    private val _repeatMode = MutableStateFlow(1)
+    val repeatMode = _repeatMode.asStateFlow()
+
+    private val _playbackSpeed = MutableStateFlow(1.0f)
+    val playbackSpeed = _playbackSpeed.asStateFlow()
+
     fun setVolume(value: Float) {
         _volume.value = value.coerceIn(0f, 1f)
         try {
@@ -118,10 +129,66 @@ object MusicPlayerManager {
 
     fun toggleSingleLoop() {
         _isSingleLoop.value = !_isSingleLoop.value
+        _repeatMode.value = if (_isSingleLoop.value) 2 else 1
     }
 
     fun toggleShuffle() {
         _isShuffle.value = !_isShuffle.value
+    }
+
+    fun setQueue(songs: List<Song>) { _queue.value = songs }
+
+    fun addToQueue(song: Song) { _queue.value = _queue.value + song }
+
+    fun removeFromQueue(index: Int) {
+        if (index in _queue.value.indices) {
+            _queue.value = _queue.value.toMutableList().also { it.removeAt(index) }
+        }
+    }
+
+    fun moveQueueItem(from: Int, to: Int) {
+        val list = _queue.value.toMutableList()
+        if (from in list.indices && to in list.indices && from != to) {
+            val item = list.removeAt(from)
+            list.add(to, item)
+            _queue.value = list
+        }
+    }
+
+    fun clearQueue() { _queue.value = emptyList() }
+
+    fun playQueueItem(index: Int) {
+        val list = _queue.value
+        if (index !in list.indices) return
+        val target = list[index]
+        _queue.value = list.drop(index + 1)
+        playSong(target)
+    }
+
+    fun toggleRepeatMode() {
+        // Cycle: repeat all -> repeat one -> off -> repeat all ...
+        _repeatMode.value = when (_repeatMode.value) {
+            1 -> 2
+            2 -> 0
+            else -> 1
+        }
+        _isSingleLoop.value = _repeatMode.value == 2
+    }
+
+    fun setPlaybackSpeed(speed: Float) {
+        _playbackSpeed.value = speed.coerceIn(0.5f, 2.0f)
+        applyPlaybackSpeed(mediaPlayer)
+    }
+
+    private fun applyPlaybackSpeed(mp: MediaPlayer?) {
+        if (mp == null) return
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                mp.playbackParams = mp.playbackParams.setSpeed(_playbackSpeed.value)
+            }
+        } catch (e: Throwable) {
+            Log.w("MusicPlayerManager", "Playback speed not applied: ${e.localizedMessage}")
+        }
     }
 
     fun setAppForeground(isForeground: Boolean) {
@@ -560,6 +627,7 @@ object MusicPlayerManager {
                             }
                             if (_isPlaying.value) {
                                 mp.start()
+                                applyPlaybackSpeed(mp)
                                 applyAudioEffects()
                             }
                             // Perform the transition gracefully
@@ -719,6 +787,7 @@ object MusicPlayerManager {
                     }
                     if (_isPlaying.value) {
                         mp.start()
+                        applyPlaybackSpeed(mp)
                         applyAudioEffects()
                     }
                     if (isAuto) {
@@ -862,6 +931,30 @@ object MusicPlayerManager {
             return
         }
 
+        // Explicit Up Next queue wins over shuffle/list order (Spotify behaviour).
+        if (_queue.value.isNotEmpty()) {
+            val nextQueued = _queue.value.first()
+            _queue.value = _queue.value.drop(1)
+            playSong(nextQueued)
+            return
+        }
+
+        // Repeat off: stop after the last track instead of wrapping around.
+        if (isAuto && _repeatMode.value == 0 && !_isShuffle.value &&
+            _activeIndex.value >= list.size - 1
+        ) {
+            val remainingMs = ((_totalDuration.value - _currentTime.value).coerceAtLeast(0)) * 1000L
+            val endingSongId = getActiveSong()?.id
+            scope.launch {
+                delay(remainingMs)
+                if (getActiveSong()?.id == endingSongId && _queue.value.isEmpty()) {
+                    setPlaying(false)
+                    _currentTime.value = 0
+                }
+            }
+            return
+        }
+
         if (_isShuffle.value && list.size > 1) {
             // Select random next index different from current if possible
             var nextIndex = (0 until list.size).random()
@@ -995,6 +1088,7 @@ object MusicPlayerManager {
     }
 
     fun closePlayer() {
+        _queue.value = emptyList()
         _isPlaying.value = false
         _isPlayerActive.value = false
         _activeIndex.value = -1

@@ -9,7 +9,8 @@ data class Song(
     val colorHex: String,
     val contentUri: String? = null,
     val duration: Int = 169,
-    val imageUrl: String? = null
+    val imageUrl: String? = null,
+    val album: String = ""
 ) {
     val color: Color
         get() = try {
