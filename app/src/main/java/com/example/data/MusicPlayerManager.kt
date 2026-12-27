@@ -546,6 +546,8 @@ object MusicPlayerManager {
     private val _searchQuery = MutableStateFlow("")
     val searchQuery = _searchQuery.asStateFlow()
 
+    private var isInitialized = false
+
     fun initialize(context: Context) {
         appContext = context.applicationContext
         audioManager = context.applicationContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
