@@ -81,7 +81,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.bridge.BridgeManager
 import com.example.data.MusicPlayerManager
+import com.example.ui.bridge.BridgeScreen
 import com.example.service.OnlineMusicService
 import com.example.data.PlaylistStore
 import com.example.data.Song
@@ -130,6 +132,7 @@ private fun Context.findActivity(): Activity? = when (this) {
 private sealed interface Destination {
     data object Liked : Destination
     data object Profile : Destination
+    data object Bridge : Destination
     data class Playlist(val id: String) : Destination
     data class Artist(val name: String) : Destination
     data class Album(val name: String) : Destination
@@ -192,6 +195,17 @@ fun MainScreen(
     val streamQualityKbps by viewModel.streamQualityKbps.collectAsState()
     val trendingSongs by viewModel.trendingSongs.collectAsState()
     val isTrendingLoading by viewModel.isTrendingLoading.collectAsState()
+    val bridgeRunning by BridgeManager.isRunning.collectAsState()
+    val bridgeDevices by BridgeManager.devices.collectAsState()
+    val pendingPairing by BridgeManager.pendingPairing.collectAsState()
+    val remoteOwnerName by MusicPlayerManager.remoteOwnerName.collectAsState()
+    val bridgeStatus = when {
+        remoteOwnerName != null -> "Playing on $remoteOwnerName"
+        bridgeRunning && bridgeDevices.isNotEmpty() ->
+            "On · ${bridgeDevices.size} device${if (bridgeDevices.size == 1) "" else "s"}"
+        bridgeRunning -> "On · waiting to pair"
+        else -> "Off"
+    }
 
     // Navigation
     var tab by remember { mutableStateOf(SpotifyTab.Home) }
@@ -285,6 +299,13 @@ fun MainScreen(
             favorites.contains(song.id) && fromSnapshots.none { sameSong(it, song) }
         }
         fromSnapshots + fromLibrary
+    }
+
+    // Bridge web-player likes go through the same path as phone likes so
+    // Liked Songs snapshots stay consistent.
+    SideEffect {
+        BridgeManager.likeHandler = { song -> toggleLike(song) }
+        BridgeManager.isLikedProvider = { song -> isLiked(song) }
     }
 
     fun savePlaylists(updated: List<UserPlaylist>) {
@@ -535,7 +556,12 @@ fun MainScreen(
                                 onOpenVoice = { showVoiceAssistantSheet = true },
                                 onOpenGreatSage = { showGreatSage = true },
                                 streamQualityKbps = streamQualityKbps,
-                                onSetStreamQuality = { viewModel.setStreamQuality(it) }
+                                onSetStreamQuality = { viewModel.setStreamQuality(it) },
+                                bridgeStatus = bridgeStatus,
+                                onOpenBridge = { destination = Destination.Bridge }
+                            )
+                            dest is Destination.Bridge -> BridgeScreen(
+                                onBack = { destination = null }
                             )
                             dest is Destination.Liked -> SpotifyPlaylistScreen(
                                 title = "Liked Songs",
@@ -768,6 +794,37 @@ fun MainScreen(
                         }
                     }
 
+                    if (!showNowPlaying && remoteOwnerName != null) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 4.dp)
+                                .background(
+                                    theme.primary.copy(alpha = 0.16f),
+                                    androidx.compose.foundation.shape.RoundedCornerShape(14.dp)
+                                )
+                                .padding(horizontal = 16.dp, vertical = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                "Playing on $remoteOwnerName",
+                                color = theme.textPrimary,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                "Bring back",
+                                color = theme.primary,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier
+                                    .clickable { BridgeManager.bringBackFromPhone() }
+                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
+
                     // Mini-player docked above the bottom nav (no overlap: it is
                     // part of the column layout, content shrinks to fit).
                     AnimatedVisibility(
@@ -882,9 +939,63 @@ fun MainScreen(
                             recentlyPlayed = recentlyPlayed,
                             allSongs = songsList,
                             activeIndex = activeIndex,
-                            onArcSelect = { index -> viewModel.setActiveIndex(index) }
+                            onArcSelect = { index -> viewModel.setActiveIndex(index) },
+                            bridgeOwnerName = remoteOwnerName,
+                            bridgeStatus = bridgeStatus,
+                            onBringBack = { BridgeManager.bringBackFromPhone() },
+                            onOpenBridge = {
+                                minimizeNowPlaying()
+                                destination = Destination.Bridge
+                            }
                         )
                     }
+                }
+
+                // Bridge pairing approval: pairing never completes without
+                // the user confirming the verification code on this phone.
+                pendingPairing?.let { pending ->
+                    AlertDialog(
+                        onDismissRequest = { BridgeManager.denyPairing() },
+                        title = { Text("Pair this device?") },
+                        text = {
+                            Column {
+                                Text(
+                                    "${pending.deviceName} (${pending.ip}) wants to " +
+                                        "control and cross-play your music."
+                                )
+                                Spacer(Modifier.height(14.dp))
+                                Text(
+                                    "Verification code",
+                                    fontSize = 13.sp,
+                                    color = theme.textSecondary
+                                )
+                                Text(
+                                    pending.verificationCode,
+                                    fontSize = 34.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = theme.primary
+                                )
+                                Spacer(Modifier.height(8.dp))
+                                Text(
+                                    "Approve only if the same code shows on that " +
+                                        "device. If it differs, someone may be " +
+                                        "intercepting — deny it.",
+                                    fontSize = 13.sp,
+                                    color = theme.textSecondary
+                                )
+                            }
+                        },
+                        confirmButton = {
+                            TextButton(onClick = { BridgeManager.approvePairing() }) {
+                                Text("Approve", color = theme.primary, fontWeight = FontWeight.Bold)
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { BridgeManager.denyPairing() }) {
+                                Text("Deny")
+                            }
+                        }
+                    )
                 }
 
                 // Dynamic notch pill (original feature)

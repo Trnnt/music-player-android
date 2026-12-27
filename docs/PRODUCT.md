@@ -41,6 +41,14 @@ not the catalog. A small player wins by being personal and opinionated.
 5. **MuZik visual identity** — vinyl and arc-carousel player visuals, themes,
    dynamic notch pill. Ours, not a clone: Spotify-style layout familiarity
    without Spotify branding or assets.
+6. **MuZik Bridge cross-play** — the phone is the hub, every screen is a
+   player. LAN-first web player hosted by the phone itself: one-time
+   expiring QR/PIN pairing, phone approval with verification code,
+   ECDH + AES-256-GCM encrypted session, remote control and full playback
+   handoff to any browser. No server, no account, no install — and unlike
+   Spotify Connect it works with the catalog/sources MuZik already has.
+   Audio bytes are the documented exception (browser players cannot
+   decrypt; short-lived single-track tokens gate the stream). (v1.3)
 
 ## Roadmap
 
@@ -53,6 +61,12 @@ not the catalog. A small player wins by being personal and opinionated.
   Artist/album pages rebuilt after the first user reference: full-bleed
   Living hero, Popular ranked list, Albums collection, All songs, full
   online collection fetch per artist, Artists section pinned in search.
+- v1.3: MuZik Bridge Phase 1 + handoff — secure LAN cross-play (pillar 6).
+  Security was a user requirement, not an afterthought: one-time 60s
+  QR/PIN, approval + verification code, encrypted API session, revocable
+  devices. Phase 2 candidates: multi-device queue-sync polish, attach-
+  your-own canvas. Phase 3: anywhere bridge via existing Firebase sync
+  (different networks), LAN-first remaining the default.
 
 **Next (candidates, in rough priority order)**
 - Per-track canvas sources: let the user attach a short video/GIF to any

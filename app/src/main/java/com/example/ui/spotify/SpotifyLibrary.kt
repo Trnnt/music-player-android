@@ -34,6 +34,7 @@ import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bedtime
+import androidx.compose.material.icons.rounded.Cast
 import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Favorite
@@ -1156,6 +1157,8 @@ fun SpotifyProfileScreen(
     onOpenGreatSage: () -> Unit,
     streamQualityKbps: Int = 320,
     onSetStreamQuality: (Int) -> Unit = {},
+    bridgeStatus: String = "Off",
+    onOpenBridge: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val theme = LocalPlayerTheme.current
@@ -1223,6 +1226,13 @@ fun SpotifyProfileScreen(
                     fontWeight = FontWeight.Bold
                 )
             }
+        }
+        item {
+            MenuItemRow(
+                icon = Icons.Rounded.Cast,
+                label = "MuZik Bridge — $bridgeStatus",
+                onClick = onOpenBridge
+            )
         }
         item {
             MenuItemRow(

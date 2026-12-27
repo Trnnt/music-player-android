@@ -76,6 +76,8 @@ object MusicPlayerManager {
 
     /** Pause without abandoning audio focus, so transient interruptions can resume. */
     private fun pauseInternal() {
+        // A Bridge device owns the audio; phone focus changes are irrelevant.
+        if (_remoteOwnerName.value != null) return
         _isPlaying.value = false
         if (_playbackStatus.value == PlaybackStatus.PLAYING) {
             _playbackStatus.value = PlaybackStatus.PAUSED
@@ -193,6 +195,110 @@ object MusicPlayerManager {
     private val _streamQualityKbps = MutableStateFlow(PlaybackStore.DEFAULT_QUALITY)
     val streamQualityKbps = _streamQualityKbps.asStateFlow()
 
+    // --- MuZik Bridge playback owner (v1.3) ---
+    // Exactly one device owns the audio at a time: this phone (null) or a
+    // paired Bridge device such as a laptop browser. While a remote device
+    // owns playback, this manager remains the source of truth for song,
+    // queue and position, but the phone itself stays silent and every
+    // transport command just updates state for the remote device to follow.
+    private val _remoteOwnerName = MutableStateFlow<String?>(null)
+    val remoteOwnerName = _remoteOwnerName.asStateFlow()
+    val isRemoteOwner: Boolean get() = _remoteOwnerName.value != null
+
+    /** Bumped when a seek command must be applied by the remote device. */
+    private val _remoteSeekNonce = MutableStateFlow(0)
+    val remoteSeekNonce = _remoteSeekNonce.asStateFlow()
+
+    /** Bumped on every track (re)start so Bridge clients reload the stream. */
+    private val _trackNonce = MutableStateFlow(0)
+    val trackNonce = _trackNonce.asStateFlow()
+
+    /**
+     * Hand audio ownership to a Bridge device. The phone pauses immediately
+     * (including any crossfade tail) so both devices never play at once;
+     * [isPlaying]/[currentTime] keep their values for the remote device to
+     * pick up exactly where the phone left off.
+     */
+    fun handoffToRemote(deviceName: String) {
+        crossfadeJob?.cancel()
+        crossfadeJob = null
+        try {
+            fadingOutPlayer?.stop()
+            fadingOutPlayer?.release()
+        } catch (e: Throwable) {}
+        fadingOutPlayer = null
+        try {
+            if (mediaPlayer?.isPlaying == true) mediaPlayer?.pause()
+        } catch (e: Throwable) {}
+        abandonAudioFocus()
+        resumeOnFocusGain = false
+        isDucked = false
+        _remoteOwnerName.value = deviceName.ifBlank { "Bridge device" }
+        _playbackStatus.value = if (_isPlaying.value) {
+            PlaybackStatus.PLAYING
+        } else {
+            PlaybackStatus.PAUSED
+        }
+        saveContinuePosition()
+        triggerServiceUpdate()
+        Log.d("MusicPlayerManager", "Bridge handoff: now playing on $deviceName")
+    }
+
+    /**
+     * Take audio ownership back to this phone at the remote device's exact
+     * position. [resumePlaying] mirrors whether the remote device was
+     * actually playing, so bringing playback back never blasts audio the
+     * user had paused.
+     */
+    fun bringBackToPhone(positionSec: Int, resumePlaying: Boolean) {
+        if (_remoteOwnerName.value == null) return
+        _remoteOwnerName.value = null
+        val song = getActiveSong()
+        if (song == null) {
+            _isPlaying.value = false
+            _playbackStatus.value = PlaybackStatus.IDLE
+            triggerServiceUpdate()
+            return
+        }
+        pendingResumeSec = positionSec.coerceAtLeast(0)
+        _currentTime.value = pendingResumeSec
+        _isPlaying.value = resumePlaying
+        _isPlayerActive.value = true
+        playActiveSong()
+        Log.d(
+            "MusicPlayerManager",
+            "Bridge bring-back at ${pendingResumeSec}s, playing=$resumePlaying"
+        )
+    }
+
+    /** Position/state heartbeat from the Bridge device that owns playback. */
+    fun remoteHeartbeat(positionSec: Int, durationSec: Int, playing: Boolean) {
+        if (_remoteOwnerName.value == null) return
+        if (durationSec > 0) _totalDuration.value = durationSec
+        _currentTime.value = positionSec.coerceIn(0, _totalDuration.value)
+        _isPlaying.value = playing
+        if (_playbackStatus.value != PlaybackStatus.ERROR) {
+            _playbackStatus.value = if (playing) {
+                PlaybackStatus.PLAYING
+            } else {
+                PlaybackStatus.PAUSED
+            }
+        }
+        if (positionSec - lastContinueSaveSec >= 5) {
+            lastContinueSaveSec = positionSec
+            saveContinuePosition()
+        }
+    }
+
+    /** The remote device reports its stream failed; surface it honestly. */
+    fun remotePlaybackError(reason: String) {
+        if (_remoteOwnerName.value == null) return
+        _playbackError.value = reason
+        _isPlaying.value = false
+        _playbackStatus.value = PlaybackStatus.ERROR
+        triggerServiceUpdate()
+    }
+
     private var consecutiveFailures = 0
     private var pendingResumeSec = 0
     private var lastContinueSaveSec = -1
@@ -276,6 +382,7 @@ object MusicPlayerManager {
      * somewhere to skip to, otherwise stops with a visible error + retry.
      */
     private fun handlePlaybackError(reason: String) {
+        if (_remoteOwnerName.value != null) return
         consecutiveFailures += 1
         val hasNext = _queue.value.isNotEmpty() || _songs.value.size > 1
         _playbackError.value = reason
@@ -472,7 +579,7 @@ object MusicPlayerManager {
             val filter = android.content.IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
             context.applicationContext.registerReceiver(object : android.content.BroadcastReceiver() {
                 override fun onReceive(ctx: Context?, intent: Intent?) {
-                    if (_isPlaying.value) {
+                    if (_isPlaying.value && _remoteOwnerName.value == null) {
                         setPlaying(false)
                     }
                 }
@@ -527,7 +634,7 @@ object MusicPlayerManager {
                     } catch (e: Throwable) {
                         // ignore
                     }
-                } else if (_isPlaying.value) {
+                } else if (_isPlaying.value && _remoteOwnerName.value == null) {
                     // Only increment fallback clock if we are manually playing or simulating without an active player engine,
                     // and we don't have a real audio source that is preparing.
                     val song = getActiveSong()
@@ -711,6 +818,24 @@ object MusicPlayerManager {
             PlaybackStatus.BUFFERING
         } else {
             PlaybackStatus.PAUSED
+        }
+
+        _trackNonce.value += 1
+        if (_remoteOwnerName.value != null) {
+            // A Bridge device owns the audio: track state only, stay silent.
+            // The remote client sees the new trackNonce and loads the stream.
+            try {
+                if (mediaPlayer?.isPlaying == true) mediaPlayer?.pause()
+            } catch (e: Throwable) {}
+            _playbackStatus.value = if (_isPlaying.value) {
+                PlaybackStatus.PLAYING
+            } else {
+                PlaybackStatus.PAUSED
+            }
+            appContext?.let { UserHabitTracker.trackSongPlay(it, song) }
+            addToRecentlyPlayed(song)
+            triggerServiceUpdate()
+            return
         }
 
         requestAudioFocus()
@@ -945,6 +1070,19 @@ object MusicPlayerManager {
     }
 
     fun setPlaying(playing: Boolean) {
+        if (_remoteOwnerName.value != null) {
+            // Phone acts as a remote control for the Bridge device.
+            if (playing) _playbackError.value = null
+            _isPlaying.value = playing
+            _playbackStatus.value = if (playing) {
+                PlaybackStatus.PLAYING
+            } else {
+                PlaybackStatus.PAUSED
+            }
+            if (!playing) saveContinuePosition()
+            triggerServiceUpdate()
+            return
+        }
         if (playing && _playbackStatus.value == PlaybackStatus.ERROR) {
             retryPlayback()
             return
@@ -1086,6 +1224,7 @@ object MusicPlayerManager {
     fun setActiveIndex(index: Int, startPlayback: Boolean = true) {
         val list = _songs.value
         if (index == -1) {
+            _remoteOwnerName.value = null
             _activeIndex.value = -1
             _isPlaying.value = false
             _isPlayerActive.value = false
@@ -1112,7 +1251,13 @@ object MusicPlayerManager {
     fun setCurrentTime(secs: Int) {
         val target = secs.coerceIn(0, _totalDuration.value)
         _currentTime.value = target
-        
+        if (_remoteOwnerName.value != null) {
+            // Tell the Bridge device to seek; it confirms via heartbeat.
+            _remoteSeekNonce.value += 1
+            triggerServiceUpdate()
+            return
+        }
+
         // If they seek backwards before the crossfade window, reset the trigger
         if (target < _totalDuration.value - 4) {
             isCrossfadeTriggeredForCurrent = false
@@ -1166,6 +1311,7 @@ object MusicPlayerManager {
     }
 
     fun closePlayer() {
+        _remoteOwnerName.value = null
         saveContinuePosition()
         abandonAudioFocus()
         resumeOnFocusGain = false

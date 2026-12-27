@@ -45,6 +45,7 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.material.icons.rounded.Bedtime
+import androidx.compose.material.icons.rounded.Cast
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
@@ -373,6 +374,10 @@ fun SpotifyNowPlaying(
     allSongs: List<Song> = emptyList(),
     activeIndex: Int = -1,
     onArcSelect: (Int) -> Unit = {},
+    bridgeOwnerName: String? = null,
+    bridgeStatus: String = "Off",
+    onBringBack: () -> Unit = {},
+    onOpenBridge: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val theme = LocalPlayerTheme.current
@@ -888,6 +893,47 @@ fun SpotifyNowPlaying(
                 }
             }
 
+            if (bridgeOwnerName != null) {
+                Spacer(Modifier.height(16.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(theme.primary.copy(alpha = 0.16f))
+                        .border(1.dp, theme.primary.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+                        .padding(horizontal = 16.dp, vertical = 13.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        Icons.Rounded.Cast,
+                        contentDescription = null,
+                        tint = theme.primary,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Text(
+                        "Playing on $bridgeOwnerName",
+                        color = theme.textPrimary,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        "Bring back",
+                        color = theme.primary,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .clickable { onBringBack() }
+                            .semantics {
+                                contentDescription = "Bring playback back to this phone"
+                            }
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                    )
+                }
+            }
+
             Spacer(Modifier.height(24.dp))
 
             // Sage Insight: Great Sage's note on this track, from real
@@ -1004,7 +1050,9 @@ fun SpotifyNowPlaying(
                     onBackgroundModeChange = { mode ->
                         backgroundMode = mode
                         PlaybackStore.saveBackgroundMode(context, mode)
-                    }
+                    },
+                    bridgeStatus = bridgeStatus,
+                    onOpenBridge = { showTools = false; onOpenBridge() }
                 )
             }
         }
@@ -1200,7 +1248,9 @@ private fun SageToolsSheet(
     onSetSpeed: (Float) -> Unit,
     onCycleAbLoop: () -> Unit,
     onVolumeChange: (Float) -> Unit,
-    onBackgroundModeChange: (String) -> Unit
+    onBackgroundModeChange: (String) -> Unit,
+    bridgeStatus: String = "Off",
+    onOpenBridge: () -> Unit = {}
 ) {
     val theme = LocalPlayerTheme.current
     Column(
@@ -1299,6 +1349,18 @@ private fun SageToolsSheet(
                 modifier = Modifier.weight(1f),
                 onClick = null,
                 downloadState = downloadState
+            )
+        }
+
+        Spacer(Modifier.height(12.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            ToolTile(
+                icon = Icons.Rounded.Cast,
+                label = "MuZik Bridge",
+                value = bridgeStatus,
+                active = bridgeStatus != "Off",
+                modifier = Modifier.fillMaxWidth(),
+                onClick = onOpenBridge
             )
         }
 

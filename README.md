@@ -57,8 +57,85 @@ notification service, keyboard shortcuts, `.env` secrets handling, and the
 GitHub Actions APK workflow.
 
 **Not included (needs Spotify's own service):** Spotify catalog/account,
-podcasts & audiobooks catalog, Spotify Connect, Jam, Wrapped, and synced
+podcasts & audiobooks catalog, Jam, Wrapped, and synced
 lyrics (no lyrics data source in the current backend, so none is faked).
+Cross-device playback is covered by MuZik's own Bridge below.
+
+---
+
+## 🌉 MuZik Bridge — Cross-Play to Laptop & Other Devices (v1.3)
+
+MuZik Bridge lets a laptop, tablet or TV browser **control** playback on
+your phone and **take over** playback ("Play on this device"), with zero
+infrastructure: no server to pay for, no account, and nothing to install
+on the other device. The phone hosts a small web player on your Wi-Fi.
+
+### How to use it
+
+1. Connect phone and laptop to the **same Wi-Fi** (or turn on the phone's
+   hotspot and join it from the laptop).
+2. In MuZik, open **Profile → MuZik Bridge** (or Sage Tools → MuZik
+   Bridge in Now Playing) and turn **Bridge on**.
+3. On the laptop, scan the **QR code** with the camera, or open the shown
+   address (e.g. `http://192.168.1.5:8765`) and type the **6-digit PIN**.
+4. Compare the **verification code** on both screens and tap **Approve**
+   on the phone. The web player opens — artwork, seek, transport, shuffle,
+   repeat, volume, like, speed and Up Next queue, live from your phone.
+5. Tap **Play on this device** in the browser to hand playback to the
+   laptop at the exact position; the phone becomes the remote. **Bring
+   back to phone** (browser, Now Playing banner, Bridge screen) returns
+   it. Only one device ever plays at a time.
+6. Turn Bridge **off** when you are done. Disconnect any device instantly
+   from the Bridge screen.
+
+### Security model (read this)
+
+Bridge was designed against a real threat: someone else on the same Wi-Fi
+sniffing traffic, replaying requests, or reusing a screenshot of your QR.
+
+- **One-time QR/PIN.** Each code contains a single-use secret, expires in
+  **60 seconds**, is invalidated by one pairing attempt, and auto-rotates
+  with a countdown. A screenshot of an old QR is useless. PIN attempts are
+  rate-limited with lockout. Never share a screenshot of a live code.
+- **Phone approval + verification code.** Pairing completes only when you
+  approve on the phone after comparing the code on both screens. The code
+  is derived from the encrypted key exchange, so a man-in-the-middle
+  produces mismatched codes — if they differ, deny it.
+- **Encrypted session.** Phone and browser run an ephemeral ECDH (P-256)
+  key exchange and derive an AES-256-GCM session key. Every API payload —
+  state, commands, queue, likes, heartbeats — is encrypted with
+  replay-proof counters; plaintext API calls are rejected. Keys live only
+  in memory, sessions expire after 12 hours or when Bridge turns off, and
+  each device can be revoked from the phone.
+  - Why not WebCrypto/HTTPS? `crypto.subtle` requires a secure context and
+    `http://<LAN-IP>` is not one in Chrome, and a self-signed certificate
+    means scary browser warnings on every device. The served page instead
+    embeds a small, test-vector-verified pure-JS implementation of the
+    same primitives. No external scripts are loaded.
+- **Audio bytes — the honest exception.** A browser `<audio>` element
+  cannot decrypt, so when the laptop plays, the audio stream itself
+  travels as plain HTTP on your Wi-Fi, gated by a short-lived (5-minute),
+  single-track, session-and-IP-bound token issued over the encrypted
+  channel. A LAN sniffer could capture that one track's audio; they cannot
+  control playback or see your library. Your Wi-Fi password is part of
+  the lock — Bridge is for networks you trust.
+- **Hardening.** Private-LAN addresses only, Bridge off by default, no
+  filesystem exposure (audio is served by song id from the queue/library
+  only, with Range support), strict input validation, security headers,
+  and secrets are never logged or left in URLs after pairing.
+
+### Troubleshooting
+
+- **Page won't load:** both devices must be on the same Wi-Fi network
+  name (SSID). Guest networks and "AP/client isolation" in router settings
+  block device-to-device traffic — disable isolation or use the phone
+  hotspot. No laptop firewall change is needed: the laptop is the client.
+- **Code expired:** codes live 60 seconds by design. Scan the fresh QR or
+  type the current PIN.
+- **Browser asks for a tap before audio:** autoplay policy. Press play
+  once in the web player after handing off.
+- **Wi-Fi changed mid-session:** the Bridge address changes with it.
+  Re-scan the new QR code shown on the phone.
 
 ---
 
