@@ -26,7 +26,11 @@ jobs:
 
       # ── 3. Set up Android SDK ─────────────────────────────────────────
       - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@v4
+        with:
+          # v3 defaulted to the removed legacy 'tools' package, which now
+          # fails sdkmanager; request only what the build needs.
+          packages: 'platform-tools platforms;android-36.1 build-tools;36.1.0'
 
       # ── 4. Cache Gradle to speed up future builds ─────────────────────
       - name: Cache Gradle packages
