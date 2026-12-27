@@ -38,6 +38,7 @@ use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 const WM_TRAY: u32 = WM_APP + 1;
+const WM_SHOW_DOCK: u32 = WM_APP + 2; // second launch -> unhide + welcome
 const WM_MOUSELEAVE: u32 = 0x02A3;
 const TIMER_WAVE: usize = 1;
 const TIMER_CLOCK: usize = 2;
@@ -59,6 +60,37 @@ fn rect(x: f32, y: f32, w: f32, h: f32) -> D2D_RECT_F {
     D2D_RECT_F { left: x, top: y, right: x + w, bottom: y + h }
 }
 
+// ---------------- Diagnostics log ----------------
+// %APPDATA%\SageDock\log.txt — startup milestones + errors, so a silent
+// failure can be diagnosed from the user's machine. Never panics.
+fn log_path() -> PathBuf {
+    let base = std::env::var("APPDATA").unwrap_or_else(|_| ".".into());
+    PathBuf::from(base).join("SageDock").join("log.txt")
+}
+fn log(msg: &str) {
+    use std::io::Write;
+    let path = log_path();
+    if let Some(dir) = path.parent() { let _ = std::fs::create_dir_all(dir); }
+    // cap size: start fresh past ~256 KB
+    if std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0) > 256 * 1024 {
+        let _ = std::fs::remove_file(&path);
+    }
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+        let t = unsafe { GetLocalTime() };
+        let _ = writeln!(f, "[{:04}-{:02}-{:02} {:02}:{:02}:{:02}] {}",
+            t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond, msg);
+    }
+}
+fn fatal(msg: &str) -> ! {
+    log(&format!("FATAL: {msg}"));
+    unsafe {
+        let text = wide(&format!("SageDock could not start:\n\n{msg}\n\nDetails were written to:\n{}",
+            log_path().display()));
+        MessageBoxW(None, PCWSTR(text.as_ptr()), w!("SageDock"), MB_OK | MB_ICONERROR);
+    }
+    std::process::exit(1);
+}
+
 // ---------------- Config ----------------
 #[derive(Clone)]
 struct Config {
@@ -72,7 +104,7 @@ struct Config {
 }
 impl Default for Config {
     fn default() -> Self {
-        Self { pinned: default_pins(), auto_hide: true, win_taskbar_autohide: false,
+        Self { pinned: default_pins(), auto_hide: false, win_taskbar_autohide: false,
                autostart: false, scale: 1.0, volume: 800, liked: Vec::new() }
     }
 }
@@ -273,9 +305,14 @@ impl Canvas {
         unsafe {
             let blend = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, BlendFlags: 0,
                 SourceConstantAlpha: 255, AlphaFormat: AC_SRC_ALPHA as u8 };
-            let _ = UpdateLayeredWindow(hwnd, None, Some(&POINT { x, y }),
+            let ok = UpdateLayeredWindow(hwnd, None, Some(&POINT { x, y }),
                 Some(&SIZE { cx: self.w, cy: self.h }), Some(self.dc),
                 Some(&POINT { x: 0, y: 0 }), COLORREF(0), Some(&blend), ULW_ALPHA);
+            static LOGGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+            if !LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                log(&format!("first UpdateLayeredWindow: ok={} err={:?} at ({x},{y}) {}x{}",
+                    ok.is_ok(), GetLastError(), self.w, self.h));
+            }
         }
     }
 }
@@ -376,7 +413,11 @@ fn dock_origin(app: &App) -> (i32, i32) {
     // Sit above the Windows taskbar (work area) unless user opted into
     // Windows-taskbar auto-hide, in which case hug the screen bottom.
     let bottom = if app.cfg.win_taskbar_autohide { mon.bottom } else { work.bottom };
-    let hidden_offset = (app.hide_anim * (app.dock_h as f32 - 6.0 * app.scale)) as i32;
+    // Keep the top ~14px of the pill (with the emerald glow line) visible
+    // above the taskbar so the reveal strip can actually be hovered.
+    // (Previously the whole pill slid below the work area = invisible dock.)
+    let max_offset = (app.dock_h as f32 - (HEADROOM + 6.0) * app.scale).max(0.0);
+    let hidden_offset = (app.hide_anim * max_offset) as i32;
     (x, bottom - app.dock_h - (8.0 * app.scale) as i32 + hidden_offset)
 }
 fn position_dock(app: &App) {
@@ -384,12 +425,63 @@ fn position_dock(app: &App) {
     unsafe {
         let _ = SetWindowPos(app.dock, Some(HWND_TOPMOST), x, y, app.dock_w, app.dock_h,
             SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        let _ = ShowWindow(app.dock, SW_SHOWNOACTIVATE);
+    }
+}
+
+fn draw_dock_fallback(app: &mut App) {
+    // Direct2D unavailable: draw a plainly visible pill with raw pixels so
+    // the dock is never a silent transparent window.
+    let (ox, oy) = dock_origin(app);
+    unsafe {
+        let screen = GetDC(None);
+        let dc = CreateCompatibleDC(Some(screen));
+        let mut bmi = BITMAPINFO::default();
+        bmi.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
+        bmi.bmiHeader.biWidth = app.dock_w;
+        bmi.bmiHeader.biHeight = -app.dock_h;
+        bmi.bmiHeader.biPlanes = 1;
+        bmi.bmiHeader.biBitCount = 32;
+        bmi.bmiHeader.biCompression = BI_RGB.0;
+        let mut bits: *mut c_void = std::ptr::null_mut();
+        if let Ok(bmp) = CreateDIBSection(Some(dc), &bmi, DIB_RGB_COLORS, &mut bits, None, 0) {
+            let old = SelectObject(dc, bmp.into());
+            let px = bits as *mut u32;
+            let s = app.scale;
+            let top = (HEADROOM * s) as i32;
+            for yy in 0..app.dock_h {
+                for xx in 0..app.dock_w {
+                    let in_pill = yy >= top && yy < app.dock_h - (10.0 * s) as i32
+                        && xx > 4 && xx < app.dock_w - 4;
+                    *px.add((yy * app.dock_w + xx) as usize) = if in_pill {
+                        0xE61A2233 // opaque dark navy (BGRA premultiplied-ish)
+                    } else { 0 };
+                }
+            }
+            let blend = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, BlendFlags: 0,
+                SourceConstantAlpha: 255, AlphaFormat: AC_SRC_ALPHA as u8 };
+            let _ = UpdateLayeredWindow(app.dock, None, Some(&POINT { x: ox, y: oy }),
+                Some(&SIZE { cx: app.dock_w, cy: app.dock_h }), Some(dc),
+                Some(&POINT { x: 0, y: 0 }), COLORREF(0), Some(&blend), ULW_ALPHA);
+            SelectObject(dc, old);
+            let _ = DeleteObject(bmp.into());
+        }
+        let _ = DeleteDC(dc);
+        ReleaseDC(None, screen);
     }
 }
 
 fn draw_dock(app: &mut App) {
     let (ox, oy) = dock_origin(app);
-    let Some(cv) = Canvas::new(app, app.dock_w, app.dock_h) else { return };
+    let Some(cv) = Canvas::new(app, app.dock_w, app.dock_h) else {
+        static LOGGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if !LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            log(&format!("Canvas::new FAILED (d2d={} dwrite={}) - using GDI fallback pill",
+                app.d2d.is_some(), app.dwrite.is_some()));
+        }
+        draw_dock_fallback(app);
+        return;
+    };
     let s = app.scale;
     unsafe {
         cv.rt.BeginDraw();
@@ -749,6 +841,34 @@ fn show_popup(app: &mut App) {
     unsafe { let _ = SetTimer(Some(app.popup), TIMER_POPUP, 3200, None); }
 }
 
+fn show_welcome(app: &mut App) {
+    // Brief welcome flyout so the user knows SageDock started (first run
+    // and when a second launch unhides the dock).
+    let s = app.scale;
+    let (w, h) = ((380.0 * s) as i32, (96.0 * s) as i32);
+    let (mon, _work) = monitor_rect(app.dock);
+    let x = mon.right - w - (18.0 * s) as i32;
+    let y = mon.top + (18.0 * s) as i32;
+    unsafe { let _ = SetWindowPos(app.popup, Some(HWND_TOPMOST), x, y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW); }
+    if let Some(cv) = Canvas::new(app, w, h) {
+        unsafe { cv.rt.BeginDraw(); cv.rt.Clear(Some(&color(0.0, 0.0, 0.0, 0.0))); }
+        cv.rrect(rect(2.0, 2.0, w as f32 - 4.0, h as f32 - 4.0), 18.0 * s, color(0.06, 0.08, 0.13, 0.96));
+        cv.rrect_stroke(rect(2.0, 2.0, w as f32 - 4.0, h as f32 - 4.0), 18.0 * s,
+            color(EMERALD.0, EMERALD.1, EMERALD.2, 0.55), 1.0);
+        cv.rrect(rect(16.0 * s, 20.0 * s, 54.0 * s, 54.0 * s), 12.0 * s, color(0.05, 0.22, 0.18, 1.0));
+        cv.text(app, "♪", rect(16.0 * s, 20.0 * s, 54.0 * s, 54.0 * s), 28.0 * s,
+            color(EMERALD.0, EMERALD.1, EMERALD.2, 1.0), true, true);
+        cv.text(app, "SageDock is running", rect(84.0 * s, 16.0 * s, 280.0 * s, 26.0 * s), 17.0 * s,
+            color(1.0, 1.0, 1.0, 1.0), true, false);
+        cv.text(app, "Your dock is at the bottom. Right-click it for settings / quit.",
+            rect(84.0 * s, 44.0 * s, 285.0 * s, 40.0 * s), 12.5 * s, color(0.72, 0.80, 0.90, 1.0), false, false);
+        unsafe { let _ = cv.rt.EndDraw(None, None); }
+        cv.present(app.popup, x, y);
+    }
+    unsafe { let _ = SetTimer(Some(app.popup), TIMER_POPUP, 6000, None); }
+    log("welcome flyout shown");
+}
+
 // ---------------- Safety: Windows taskbar auto-hide (opt-in, reversible) ----------------
 fn set_win_taskbar_autohide(app: &mut App, enable: bool) {
     unsafe {
@@ -794,6 +914,7 @@ const CMD_CLOSE_WINDOW: usize = 106;
 const CMD_SIZE_UP: usize = 107;
 const CMD_SIZE_DOWN: usize = 108;
 const CMD_OPEN_CONFIG: usize = 109;
+const CMD_RESET: usize = 110;
 
 fn show_menu(app: &mut App, x: i32, y: i32, item: Option<Item>) {
     unsafe {
@@ -818,6 +939,7 @@ fn show_menu(app: &mut App, x: i32, y: i32, item: Option<Item>) {
         let _ = AppendMenuW(menu, MF_STRING, CMD_SIZE_UP, w!("Dock size +"));
         let _ = AppendMenuW(menu, MF_STRING, CMD_SIZE_DOWN, w!("Dock size −"));
         let _ = AppendMenuW(menu, MF_STRING, CMD_OPEN_CONFIG, w!("Open config folder"));
+        let _ = AppendMenuW(menu, MF_STRING, CMD_RESET, w!("Reset SageDock settings"));
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
         let _ = AppendMenuW(menu, MF_STRING, CMD_QUIT, w!("Quit SageDock (restores taskbar)"));
         let _ = SetForegroundWindow(app.dock);
@@ -847,6 +969,17 @@ fn handle_command(app: &mut App, cmd: usize) {
             app.scale = dpi_scale(app.dock) * app.cfg.scale; layout(app); draw_dock(app); }
         CMD_OPEN_CONFIG => { let _ = std::fs::create_dir_all(appdata_dir());
             launch(&appdata_dir().to_string_lossy()); }
+        CMD_RESET => {
+            log("config reset from menu");
+            let _ = std::fs::remove_file(config_path());
+            if app.win_taskbar_prev_state.is_some() { set_win_taskbar_autohide(app, false); }
+            app.cfg = Config::default();
+            app.cfg.save();
+            app.hidden = false; app.hide_anim = 0.0;
+            app.scale = dpi_scale(app.dock) * app.cfg.scale;
+            refresh_running(app);
+            show_welcome(app);
+        }
         CMD_PIN_TOGGLE => {
             if let Some(it) = LAST_MENU_ITEM.with(|c| c.borrow().clone()) {
                 if let Some(pos) = app.cfg.pinned.iter().position(|p| p.eq_ignore_ascii_case(&it.exe)) {
@@ -1013,6 +1146,11 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                 });
                 LRESULT(0)
             }
+            WM_SHOW_DOCK => {
+                log("second launch: unhiding dock + welcome");
+                with_app(|a| { a.hidden = false; a.hide_anim = 0.0; position_dock(a); draw_dock(a); show_welcome(a); });
+                LRESULT(0)
+            }
             WM_COMMAND => { with_app(|a| handle_command(a, wparam.0 & 0xFFFF)); LRESULT(0) }
             WM_HOTKEY => {
                 with_app(|a| match wparam.0 as i32 {
@@ -1120,10 +1258,38 @@ fn make_window(class: PCWSTR, hinst: HINSTANCE) -> HWND {
 }
 
 fn main() {
+    // Panic hook: log + visible message instead of silent abort.
+    std::panic::set_hook(Box::new(|info| {
+        let msg = format!("PANIC: {info}");
+        log(&msg);
+        unsafe {
+            let text = wide(&format!("SageDock hit an error and must close:\n\n{msg}\n\nDetails: {}",
+                log_path().display()));
+            MessageBoxW(None, PCWSTR(text.as_ptr()), w!("SageDock"), MB_OK | MB_ICONERROR);
+        }
+    }));
+    let args: Vec<String> = std::env::args().collect();
+    if args.iter().any(|a| a == "--reset") {
+        let _ = std::fs::remove_file(config_path());
+        log("--reset: config cleared");
+    }
+    log(&format!("SageDock v{} starting, args={:?}", env!("CARGO_PKG_VERSION"), &args[1..]));
     unsafe {
-        // Single instance
+        // Single instance: a second launch unhides the running dock
+        // instead of silently exiting (that looked like "nothing happens").
         let _mutex = CreateMutexW(None, false, w!("SageDockSingleInstance"));
-        if GetLastError() == ERROR_ALREADY_EXISTS { return; }
+        if GetLastError() == ERROR_ALREADY_EXISTS {
+            log("another instance is running; asking it to show the dock");
+            let existing = FindWindowW(w!("SageDockClass"), None).unwrap_or_default();
+            if !existing.is_invalid() {
+                let _ = PostMessageW(Some(existing), WM_SHOW_DOCK, WPARAM(0), LPARAM(0));
+            } else {
+                MessageBoxW(None,
+                    w!("SageDock is already running. Look for its dock at the bottom of the screen, or its icon in the system tray (bottom-right, ^ arrow)."),
+                    w!("SageDock"), MB_OK | MB_ICONINFORMATION);
+            }
+            return;
+        }
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         let hinst: HINSTANCE = GetModuleHandleW(None).unwrap_or_default().into();
@@ -1138,12 +1304,25 @@ fn main() {
         };
         RegisterClassW(&wc);
 
+        let first_run = !config_path().exists();
         let cfg = Config::load();
+        log(&format!("config loaded: first_run={first_run} auto_hide={} scale={} pins={}",
+            cfg.auto_hide, cfg.scale, cfg.pinned.len()));
         let dock = make_window(class, hinst);
         let flyout = make_window(class, hinst);
         let popup = make_window(class, hinst);
-        let d2d = D2D1CreateFactory::<ID2D1Factory>(D2D1_FACTORY_TYPE_SINGLE_THREADED, None).ok();
-        let dwrite = DWriteCreateFactory::<IDWriteFactory>(DWRITE_FACTORY_TYPE_SHARED).ok();
+        if dock.is_invalid() || flyout.is_invalid() || popup.is_invalid() {
+            fatal(&format!("Could not create SageDock windows (error {:?}).", GetLastError()));
+        }
+        log("windows created");
+        let d2d = D2D1CreateFactory::<ID2D1Factory>(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)
+            .map_err(|e| log(&format!("Direct2D factory FAILED: {e}"))).ok();
+        let dwrite = DWriteCreateFactory::<IDWriteFactory>(DWRITE_FACTORY_TYPE_SHARED)
+            .map_err(|e| log(&format!("DirectWrite factory FAILED: {e}"))).ok();
+        log(&format!("Direct2D={} DirectWrite={}", d2d.is_some(), dwrite.is_some()));
+        if d2d.is_none() {
+            log("WARNING: Direct2D unavailable; dock will use the plain fallback pill");
+        }
         let shell_hook_msg = RegisterWindowMessageW(w!("SHELLHOOK"));
         let _ = RegisterShellHookWindow(dock);
         let _hook = SetWinEventHook(0x0003, 0x0003, None, Some(win_event_proc), 0, 0,
@@ -1171,14 +1350,24 @@ fn main() {
         };
         let tip = wide("SageDock — right-click for settings / quit");
         nid.szTip[..tip.len().min(127)].copy_from_slice(&tip[..tip.len().min(127)]);
-        let _ = Shell_NotifyIconW(NIM_ADD, &nid);
+        let tray_ok = Shell_NotifyIconW(NIM_ADD, &nid);
+        log(&format!("tray icon added: {}", tray_ok.as_bool()));
 
         with_app(|a| {
             if win_autohide { set_win_taskbar_autohide(a, true); }
+            // Always start VISIBLE, centered above the taskbar.
+            a.hidden = false;
+            a.hide_anim = 0.0;
             refresh_running(a);
+            let (ox, oy) = dock_origin(a);
+            log(&format!("dock visible at ({ox},{oy}) size {}x{} scale={:.2} running_apps={}",
+                a.dock_w, a.dock_h, a.scale, a.running.len()));
+            show_welcome(a);
             let _ = SetTimer(Some(a.dock), TIMER_CLOCK, 20_000, None); // clock minute refresh
-            if a.cfg.auto_hide { let _ = SetTimer(Some(a.dock), TIMER_HIDE, 4000, None); }
+            // If auto-hide is on, give the user a full 30s before first hide.
+            if a.cfg.auto_hide { let _ = SetTimer(Some(a.dock), TIMER_HIDE, 30_000, None); }
         });
+        log("startup complete; entering message loop");
 
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {

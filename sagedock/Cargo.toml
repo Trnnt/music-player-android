@@ -1,6 +1,6 @@
 [package]
 name = "sagedock"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 description = "SageDock - wavy floating taskbar for Windows with MuZik built in. Native Rust, minimal resources."
 license = "MIT"

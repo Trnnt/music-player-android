@@ -88,3 +88,26 @@ CI builds it on `windows-latest` via `.github/workflows/build-sagedock.yml`.
 | Ctrl+Alt+P | Play/pause anywhere |
 | Ctrl+Alt+D | Show dock |
 | Mouse to bottom edge | Reveal auto-hidden dock |
+
+## If double-clicking does nothing
+
+SageDock writes a diagnostic log to `%APPDATA%\SageDock\log.txt` on every
+start (press Win+R, type `%APPDATA%\SageDock`, Enter). If the dock does not
+appear, check in this order:
+
+1. **It may already be running.** SageDock is single-instance; launching it
+   again now unhides the dock and shows a "SageDock is running" flyout.
+   Also check the system tray (bottom-right, ^ arrow).
+2. **Mark-of-the-Web:** files downloaded from the internet can be blocked.
+   Right-click `sagedock.exe` → Properties → if an **Unblock** checkbox is
+   shown at the bottom, tick it → OK. Then double-click again.
+3. **SmartScreen / Smart App Control:** unsigned exe. SmartScreen:
+   More info → Run anyway. If Windows Security silently blocked it, open
+   Windows Security → App & browser control / Protection history and allow
+   SageDock there. Smart App Control (some Windows 11 PCs) can block
+   unsigned apps with no Run-anyway option; the protection-history entry
+   will say so.
+4. **Reset settings:** right-click dock → "Reset SageDock settings", or run
+   `sagedock.exe --reset`.
+5. Still nothing: send the `log.txt` file — it records exactly where
+   startup stopped, including any error codes.
