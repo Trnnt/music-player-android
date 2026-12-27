@@ -11,8 +11,8 @@
 // is the opt-in autostart Run value. Config lives in %APPDATA%\SageDock.
 #![windows_subsystem = "windows"]
 
-use std::cell::RefCell;
-use std::collections::HashMap;
+use std::cell::{Cell, RefCell};
+use std::collections::{HashMap, VecDeque};
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
 
@@ -207,7 +207,6 @@ struct App {
     player: Player,
     d2d: Option<ID2D1Factory>,
     dwrite: Option<IDWriteFactory>,
-    shell_hook_msg: u32,
     win_taskbar_prev_state: Option<isize>,
     eq_phase: u32,
     dock_w: i32,
@@ -216,9 +215,81 @@ struct App {
 }
 thread_local! {
     static APP: RefCell<Option<App>> = const { RefCell::new(None) };
+    // SHELLHOOK message id lives outside APP so wnd_proc can check it
+    // without borrowing APP (borrowing there was the v0.1.1 crash).
+    static SHELL_HOOK_MSG: Cell<u32> = const { Cell::new(0) };
+    static PENDING: RefCell<VecDeque<Pending>> = const { RefCell::new(VecDeque::new()) };
+    static DRAINING: Cell<bool> = const { Cell::new(false) };
+}
+
+// REENTRANCY (the v0.1.1 startup crash): Win32 calls made while APP is
+// borrowed — SetWindowPos/ShowWindow (position_dock), TrackPopupMenu,
+// GetOpenFileNameW, SetForegroundWindow — synchronously dispatch messages
+// to our own wnd_proc, or pump the message queue in a modal loop. The old
+// with_app used borrow_mut() unconditionally, so the nested wnd_proc call
+// panicked with "RefCell already borrowed" before the dock ever appeared.
+//
+// Fix: with_app uses try_borrow_mut and never panics. When wnd_proc (or the
+// WinEvent hook) is re-entered while APP is busy, meaningful events are
+// queued as Pending and executed by drain_pending() the moment the outer
+// borrow is released; purely synchronous window notifications
+// (WM_WINDOWPOSCHANGING, WM_SHOWWINDOW, WM_ACTIVATE, mouse, timers —
+// timers are periodic and refire) go to DefWindowProc / are dropped.
+#[derive(PartialEq)]
+enum Pending {
+    Command(usize),          // WM_COMMAND (e.g. menu pick during TrackPopupMenu)
+    Unhide { welcome: bool },// WM_SHOW_DOCK / tray left-click
+    Refresh,                 // SHELLHOOK / foreground-change hook
+    Hotkey(i32),
+    Quit,                    // WM_DESTROY
+}
+fn app_busy() -> bool {
+    APP.with(|a| a.try_borrow().is_err())
+}
+fn queue_pending(p: Pending) {
+    PENDING.with(|q| {
+        let mut q = q.borrow_mut();
+        if p == Pending::Refresh && q.contains(&Pending::Refresh) { return; }
+        if q.len() < 64 { q.push_back(p); }
+    });
 }
 fn with_app<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
-    APP.with(|a| a.borrow_mut().as_mut().map(f))
+    let result = APP.with(|a| match a.try_borrow_mut() {
+        Ok(mut guard) => guard.as_mut().map(f),
+        Err(_) => {
+            static LOGGED: std::sync::atomic::AtomicBool =
+                std::sync::atomic::AtomicBool::new(false);
+            if !LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                log("reentrant with_app call skipped (event queued instead)");
+            }
+            None
+        }
+    });
+    drain_pending();
+    result
+}
+fn drain_pending() {
+    if DRAINING.with(|d| d.replace(true)) { return; }
+    loop {
+        let next = PENDING.with(|q| q.borrow_mut().pop_front());
+        let Some(p) = next else { break };
+        with_app(|a| match p {
+            Pending::Command(cmd) => handle_command(a, cmd),
+            Pending::Unhide { welcome } => {
+                a.hidden = false; a.hide_anim = 0.0;
+                position_dock(a); draw_dock(a);
+                if welcome { show_welcome(a); }
+            }
+            Pending::Refresh => refresh_running(a),
+            Pending::Hotkey(id) => match id {
+                HOTKEY_PLAY => player_toggle(a),
+                HOTKEY_DOCK => { a.hidden = false; a.hide_anim = 0.0; position_dock(a); draw_dock(a); }
+                _ => {}
+            },
+            Pending::Quit => quit(a),
+        });
+    }
+    DRAINING.with(|d| d.set(false));
 }
 
 // ---------------- Rendering (Direct2D into layered window) ----------------
@@ -1084,7 +1155,25 @@ fn flyout_click(app: &mut App, x: f32, y: f32) {
 // ---------------- Window procedure ----------------
 unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     unsafe {
-        let shell_msg = with_app(|a| a.shell_hook_msg).unwrap_or(0);
+        let shell_msg = SHELL_HOOK_MSG.with(|c| c.get());
+        if app_busy() {
+            // Re-entered synchronously from a Win32 call made while APP is
+            // borrowed (SetWindowPos, ShowWindow, TrackPopupMenu, modal
+            // file dialog, ...). Queue meaningful events for drain_pending;
+            // let Windows handle the rest. NEVER borrow APP here.
+            match msg {
+                WM_COMMAND => queue_pending(Pending::Command(wparam.0 & 0xFFFF)),
+                WM_SHOW_DOCK => queue_pending(Pending::Unhide { welcome: true }),
+                WM_HOTKEY => queue_pending(Pending::Hotkey(wparam.0 as i32)),
+                WM_DESTROY => queue_pending(Pending::Quit),
+                WM_TRAY if (lparam.0 & 0xFFFF) as u32 == WM_LBUTTONUP =>
+                    queue_pending(Pending::Unhide { welcome: false }),
+                m if shell_msg != 0 && m == shell_msg =>
+                    queue_pending(Pending::Refresh),
+                _ => return DefWindowProcW(hwnd, msg, wparam, lparam),
+            }
+            return LRESULT(0);
+        }
         if shell_msg != 0 && msg == shell_msg {
             // HSHELL_WINDOWCREATED/DESTROYED/ACTIVATED etc.
             with_app(|a| refresh_running(a));
@@ -1243,8 +1332,10 @@ unsafe extern "system" fn win_event_proc(
     _hook: HWINEVENTHOOK, _event: u32, _hwnd: HWND, _id_object: i32, _id_child: i32,
     _thread: u32, _time: u32,
 ) {
-    // Foreground changed (out-of-context hook; no injection into other apps)
-    with_app(|a| refresh_running(a));
+    // Foreground changed (out-of-context hook; no injection into other apps).
+    // Can fire while APP is borrowed (or before it exists): queue, don't borrow.
+    if app_busy() { queue_pending(Pending::Refresh); }
+    else { with_app(|a| refresh_running(a)); }
 }
 
 fn make_window(class: PCWSTR, hinst: HINSTANCE) -> HWND {
@@ -1259,14 +1350,19 @@ fn make_window(class: PCWSTR, hinst: HINSTANCE) -> HWND {
 
 fn main() {
     // Panic hook: log + visible message instead of silent abort.
+    // Borrow-free by design: touches no APP/RefCell state, so it works even
+    // when the panic happened while APP was borrowed. TOPMOST+SETFOREGROUND
+    // so the dialog can't hide behind other windows.
     std::panic::set_hook(Box::new(|info| {
         let msg = format!("PANIC: {info}");
         log(&msg);
         unsafe {
             let text = wide(&format!("SageDock hit an error and must close:\n\n{msg}\n\nDetails: {}",
                 log_path().display()));
-            MessageBoxW(None, PCWSTR(text.as_ptr()), w!("SageDock"), MB_OK | MB_ICONERROR);
+            MessageBoxW(None, PCWSTR(text.as_ptr()), w!("SageDock"),
+                MB_OK | MB_ICONERROR | MB_TOPMOST | MB_SETFOREGROUND);
         }
+        log("panic dialog dismissed; exiting");
     }));
     let args: Vec<String> = std::env::args().collect();
     if args.iter().any(|a| a == "--reset") {
@@ -1324,6 +1420,7 @@ fn main() {
             log("WARNING: Direct2D unavailable; dock will use the plain fallback pill");
         }
         let shell_hook_msg = RegisterWindowMessageW(w!("SHELLHOOK"));
+        SHELL_HOOK_MSG.with(|c| c.set(shell_hook_msg));
         let _ = RegisterShellHookWindow(dock);
         let _hook = SetWinEventHook(0x0003, 0x0003, None, Some(win_event_proc), 0, 0,
             0x0000 /* WINEVENT_OUTOFCONTEXT */ | 0x0002 /* SKIPOWNPROCESS */);
@@ -1336,7 +1433,7 @@ fn main() {
             cfg, dock, flyout, popup, items: Vec::new(), running: Vec::new(),
             icons: HashMap::new(), mouse_x: -9999.0, hovering: false, hidden: false,
             hide_anim: 0.0, flyout_open: false, player: Player::new(),
-            d2d, dwrite, shell_hook_msg, win_taskbar_prev_state: None,
+            d2d, dwrite, win_taskbar_prev_state: None,
             eq_phase: 0, dock_w: 600, dock_h: 132, scale,
         }));
 
@@ -1353,16 +1450,20 @@ fn main() {
         let tray_ok = Shell_NotifyIconW(NIM_ADD, &nid);
         log(&format!("tray icon added: {}", tray_ok.as_bool()));
 
+        log("startup: showing dock (first render)");
         with_app(|a| {
             if win_autohide { set_win_taskbar_autohide(a, true); }
             // Always start VISIBLE, centered above the taskbar.
             a.hidden = false;
             a.hide_anim = 0.0;
+            log("startup: refreshing running apps");
             refresh_running(a);
+            log("startup: first render done");
             let (ox, oy) = dock_origin(a);
             log(&format!("dock visible at ({ox},{oy}) size {}x{} scale={:.2} running_apps={}",
                 a.dock_w, a.dock_h, a.scale, a.running.len()));
             show_welcome(a);
+            log("startup: welcome shown, setting timers");
             let _ = SetTimer(Some(a.dock), TIMER_CLOCK, 20_000, None); // clock minute refresh
             // If auto-hide is on, give the user a full 30s before first hide.
             if a.cfg.auto_hide { let _ = SetTimer(Some(a.dock), TIMER_HIDE, 30_000, None); }
