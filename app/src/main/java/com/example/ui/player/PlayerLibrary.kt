@@ -54,7 +54,9 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableIntStateOf
@@ -1233,6 +1235,70 @@ fun PlayerProfileScreen(
                 label = "MuZik Bridge — $bridgeStatus",
                 onClick = onOpenBridge
             )
+        }
+        item {
+            // Floating song popup: optional, off by default. Needs the
+            // system "Display over other apps" permission, granted by the
+            // user on the system screen — never assumed.
+            val context = LocalContext.current
+            var popupEnabled by remember {
+                mutableStateOf(
+                    com.example.service.FloatingSongPopup.isEnabled(context)
+                )
+            }
+            var popupPermitted by remember {
+                mutableStateOf(
+                    com.example.service.FloatingSongPopup
+                        .hasOverlayPermission(context)
+                )
+            }
+            Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            "Floating song popup",
+                            color = theme.textPrimary,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            "When the song changes while you use other apps, " +
+                                "a small popup shows the new song for a few " +
+                                "seconds. Tap it to open MuZik.",
+                            color = theme.textSecondary,
+                            fontSize = 13.sp
+                        )
+                    }
+                    Switch(
+                        checked = popupEnabled,
+                        onCheckedChange = { enabled ->
+                            popupEnabled = enabled
+                            com.example.service.FloatingSongPopup
+                                .setEnabled(context, enabled)
+                            popupPermitted = com.example.service
+                                .FloatingSongPopup.hasOverlayPermission(context)
+                            if (enabled && !popupPermitted) {
+                                com.example.service.FloatingSongPopup
+                                    .openOverlayPermissionSettings(context)
+                            }
+                        }
+                    )
+                }
+                if (popupEnabled && !popupPermitted) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "Permission needed: allow \"Display over other apps\" " +
+                            "for MuZik, then come back here.",
+                        color = theme.primary,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.clickable {
+                            com.example.service.FloatingSongPopup
+                                .openOverlayPermissionSettings(context)
+                        }
+                    )
+                }
+            }
         }
         item {
             MenuItemRow(

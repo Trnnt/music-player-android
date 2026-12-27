@@ -108,3 +108,14 @@ artist-upload pipeline; there is no free legal API for it. Scraping or
 hiding YouTube video would break YouTube's terms and Play policy, so MuZik
 does the compliant maximum: Living Canvas artwork motion for every track,
 real canvas video when supplied, and the official-video action.
+
+## Floating song popup — overlay permission note
+
+The optional "Floating song popup" (Profile settings, off by default) uses
+`SYSTEM_ALERT_WINDOW` ("Display over other apps") to show a brief song-change
+pill over other apps. This permission is Play-sensitive: before a public
+submission, declare the use case in Play Console (user-enabled now-playing
+indicator), keep it optional and off by default, and be ready to show the
+toggle + permission flow in review. If review risk is a concern, the
+store-safe build can drop the permission and feature; the song-change
+notification remains as the fallback.

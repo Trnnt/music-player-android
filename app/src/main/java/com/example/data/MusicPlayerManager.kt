@@ -477,6 +477,7 @@ object MusicPlayerManager {
     fun setAppForeground(isForeground: Boolean) {
         _isAppForeground.value = isForeground
         if (isForeground) {
+            com.example.service.FloatingSongPopup.dismiss()
             cancelSystemPill()
             val song = getActiveSong()
             if (song != null) {
@@ -504,7 +505,13 @@ object MusicPlayerManager {
             }
         } else {
             _inAppPillVisible.value = false
-            showSystemPill(song)
+            // Floating song popup when the user enabled it and granted
+            // "Display over other apps"; otherwise the song-change
+            // notification remains the fallback.
+            val context = appContext
+            val popupShown = context != null &&
+                com.example.service.FloatingSongPopup.show(context, song)
+            if (!popupShown) showSystemPill(song)
         }
     }
 
