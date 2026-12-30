@@ -12,6 +12,7 @@ import com.example.data.MusicPlayerManager
 class MainActivity : ComponentActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
+    com.example.data.CrashLog.install(this)
     enableEdgeToEdge()
     
     // Request notification permission on Android 13+ to ensure background notifications display correctly

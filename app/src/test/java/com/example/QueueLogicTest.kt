@@ -1,0 +1,66 @@
+package com.example
+
+import com.example.data.QueueLogic
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import kotlin.random.Random
+
+class QueueLogicTest {
+
+    @Test fun sequentialNext() {
+        assertEquals(1, QueueLogic.nextIndex(5, 0, shuffle = false, repeatMode = 0, isAuto = true))
+        assertEquals(4, QueueLogic.nextIndex(5, 3, shuffle = false, repeatMode = 0, isAuto = false))
+    }
+
+    @Test fun repeatOffStopsAtEndOnAuto() {
+        assertNull(QueueLogic.nextIndex(5, 4, shuffle = false, repeatMode = 0, isAuto = true))
+    }
+
+    @Test fun manualNextWrapsAtEnd() {
+        assertEquals(0, QueueLogic.nextIndex(5, 4, shuffle = false, repeatMode = 0, isAuto = false))
+    }
+
+    @Test fun repeatAllWrapsOnAuto() {
+        assertEquals(0, QueueLogic.nextIndex(5, 4, shuffle = false, repeatMode = 1, isAuto = true))
+    }
+
+    @Test fun repeatOneReplaysOnAutoOnly() {
+        assertEquals(2, QueueLogic.nextIndex(5, 2, shuffle = false, repeatMode = 2, isAuto = true))
+        assertEquals(3, QueueLogic.nextIndex(5, 2, shuffle = false, repeatMode = 2, isAuto = false))
+    }
+
+    @Test fun shuffleNeverRepeatsCurrent() {
+        val random = Random(42)
+        repeat(200) {
+            val next = QueueLogic.nextIndex(6, 3, shuffle = true, repeatMode = 0, isAuto = true, random = random)
+            assertTrue(next != null && next != 3 && next in 0 until 6)
+        }
+    }
+
+    @Test fun emptyAndInvalidAreSafe() {
+        assertNull(QueueLogic.nextIndex(0, 0, shuffle = false, repeatMode = 0, isAuto = true))
+        assertEquals(0, QueueLogic.nextIndex(5, -1, shuffle = false, repeatMode = 0, isAuto = true))
+        assertNull(QueueLogic.prevIndex(0, 0, shuffle = false))
+    }
+
+    @Test fun sequentialPrevWraps() {
+        assertEquals(4, QueueLogic.prevIndex(5, 0, shuffle = false))
+        assertEquals(1, QueueLogic.prevIndex(5, 2, shuffle = false))
+    }
+
+    @Test fun repeatCycle() {
+        assertEquals(1, QueueLogic.nextRepeatMode(0))
+        assertEquals(2, QueueLogic.nextRepeatMode(1))
+        assertEquals(0, QueueLogic.nextRepeatMode(2))
+    }
+
+    @Test fun abLoopCycle() {
+        assertEquals(10 to null, QueueLogic.cycleAbLoop(null, null, 10))
+        assertEquals(10 to 25, QueueLogic.cycleAbLoop(10, null, 25))
+        assertEquals(null to null, QueueLogic.cycleAbLoop(10, 25, 30))
+        // Second tap too close re-marks A instead of a useless 1s loop.
+        assertEquals(11 to null, QueueLogic.cycleAbLoop(10, null, 11))
+    }
+}

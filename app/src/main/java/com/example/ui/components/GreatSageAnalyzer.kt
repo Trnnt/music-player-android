@@ -280,14 +280,14 @@ fun GreatSageAnalyzerDialog(
                         ) {
                             Text(
                                 text = "BASS RESOLUTION:\nVOCAL PURITY:\nSPATIAL RANGE:",
-                                fontSize = 9.sp,
+                                fontSize = 11.sp,
                                 fontFamily = FontFamily.Monospace,
                                 color = themeColors.textSecondary,
                                 lineHeight = 14.sp
                             )
                             Text(
                                 text = "$bassAnalysis\n$vocalAnalysis\n$surroundAnalysis",
-                                fontSize = 9.sp,
+                                fontSize = 11.sp,
                                 fontFamily = FontFamily.Monospace,
                                 color = themeColors.primary,
                                 fontWeight = FontWeight.ExtraBold,

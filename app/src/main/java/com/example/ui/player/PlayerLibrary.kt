@@ -1347,6 +1347,26 @@ fun PlayerProfileScreen(
             )
         }
         item {
+            // Crash/error log: stored only on this device; shared only
+            // when the user taps and picks a destination.
+            val context = LocalContext.current
+            val hasLog = remember { com.example.data.CrashLog.hasEntries(context) }
+            MenuItemRow(
+                icon = Icons.Rounded.Share,
+                label = if (hasLog) "Share crash log" else "Crash log — no crashes logged",
+                onClick = {
+                    if (hasLog) {
+                        context.startActivity(
+                            android.content.Intent.createChooser(
+                                com.example.data.CrashLog.shareIntent(context),
+                                "Share MuZik crash log"
+                            )
+                        )
+                    }
+                }
+            )
+        }
+        item {
             Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp)) {
                 Text(
                     "Online streaming quality",

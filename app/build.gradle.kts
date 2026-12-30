@@ -14,8 +14,8 @@ android {
     applicationId = "com.aistudio.greatsageaudio.knqzwp"
     minSdk = 24
     targetSdk = 36
-    versionCode = 6
-    versionName = "1.4.1"
+    versionCode = 7
+    versionName = "1.5"
     // Store-safe mode (Play Store build): local library + Bridge + player
     // only; unlicensed catalog streaming/downloads compiled off.
     // Build with: ./gradlew bundleRelease -PmuzikStoreSafe=true

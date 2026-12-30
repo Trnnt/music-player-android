@@ -166,7 +166,7 @@ object MusicPlayerManager {
     val queue = _queue.asStateFlow()
 
     // Repeat: 0 = off, 1 = repeat all (original wrap-around behaviour), 2 = repeat one.
-    private val _repeatMode = MutableStateFlow(1)
+    private val _repeatMode = MutableStateFlow(0) // off by default: sequential, stops at list end
     val repeatMode = _repeatMode.asStateFlow()
 
     private val _playbackSpeed = MutableStateFlow(1.0f)
@@ -300,6 +300,8 @@ object MusicPlayerManager {
     }
 
     private var consecutiveFailures = 0
+    /** Shuffle back-history so Previous returns to the song actually heard. */
+    private val shuffleHistory = ArrayDeque<Int>()
     private var pendingResumeSec = 0
     private var lastContinueSaveSec = -1
 
@@ -327,21 +329,9 @@ object MusicPlayerManager {
      * B and looping starts, third tap clears it.
      */
     fun cycleAbLoop() {
-        val now = _currentTime.value
-        when {
-            _abLoopStart.value == null -> {
-                _abLoopStart.value = now
-                _abLoopEnd.value = null
-            }
-            _abLoopEnd.value == null -> {
-                if (now > (_abLoopStart.value ?: 0) + 1) {
-                    _abLoopEnd.value = now
-                } else {
-                    _abLoopStart.value = now
-                }
-            }
-            else -> clearAbLoop()
-        }
+        val (a, b) = QueueLogic.cycleAbLoop(_abLoopStart.value, _abLoopEnd.value, _currentTime.value)
+        _abLoopStart.value = a
+        _abLoopEnd.value = b
     }
 
     fun clearAbLoop() {
@@ -386,11 +376,21 @@ object MusicPlayerManager {
         consecutiveFailures += 1
         val hasNext = _queue.value.isNotEmpty() || _songs.value.size > 1
         _playbackError.value = reason
+        appContext?.let { CrashLog.log(it, "Playback error: $reason (song=${getActiveSong()?.title})") }
         if (hasNext && consecutiveFailures < 3) {
             _playbackStatus.value = PlaybackStatus.BUFFERING
+            val failedSongId = getActiveSong()?.id
+            val failureToken = consecutiveFailures
             scope.launch(Dispatchers.Main) {
                 delay(1200)
-                playNextSong(isAuto = true)
+                // Only auto-skip if nothing changed meanwhile: user may have
+                // paused, retried, or picked another song during the delay.
+                if (getActiveSong()?.id == failedSongId &&
+                    consecutiveFailures == failureToken &&
+                    _playbackStatus.value == PlaybackStatus.BUFFERING
+                ) {
+                    playNextSong(isAuto = true)
+                }
             }
         } else {
             _isPlaying.value = false
@@ -406,7 +406,7 @@ object MusicPlayerManager {
 
     fun toggleSingleLoop() {
         _isSingleLoop.value = !_isSingleLoop.value
-        _repeatMode.value = if (_isSingleLoop.value) 2 else 1
+        _repeatMode.value = if (_isSingleLoop.value) 2 else 0
     }
 
     fun toggleShuffle() {
@@ -449,12 +449,8 @@ object MusicPlayerManager {
     }
 
     fun toggleRepeatMode() {
-        // Cycle: repeat all -> repeat one -> off -> repeat all ...
-        _repeatMode.value = when (_repeatMode.value) {
-            1 -> 2
-            2 -> 0
-            else -> 1
-        }
+        // Cycle: off -> repeat all -> repeat one -> off ...
+        _repeatMode.value = QueueLogic.nextRepeatMode(_repeatMode.value)
         _isSingleLoop.value = _repeatMode.value == 2
     }
 
@@ -644,16 +640,22 @@ object MusicPlayerManager {
     }
 
     fun setSongs(songList: List<Song>) {
+        val activeId = getActiveSong()?.id
+        _songs.value = songList // empty stays honestly empty
+        shuffleHistory.clear()
         if (songList.isEmpty()) {
-            _songs.value = emptyList() // honest empty library until the user adds music
-        } else {
-            _songs.value = songList
+            _activeIndex.value = -1
+            return
         }
-        // Force safe index
-        if (_songs.value.isNotEmpty() && _activeIndex.value >= _songs.value.size) {
-            _activeIndex.value = 0
-            _totalDuration.value = _songs.value[0].duration
+        // Keep pointing at the same song if it survived the list change;
+        // otherwise clamp to a safe index instead of a random song.
+        val preserved = if (activeId != null) songList.indexOfFirst { it.id == activeId } else -1
+        _activeIndex.value = when {
+            preserved >= 0 -> preserved
+            _activeIndex.value in songList.indices -> _activeIndex.value
+            else -> 0
         }
+        _totalDuration.value = songList[_activeIndex.value].duration
     }
 
     fun setPermissionGranted(granted: Boolean) {
@@ -1112,62 +1114,39 @@ object MusicPlayerManager {
     }
 
     fun playNextSong(isAuto: Boolean = false) {
-        val list = _songs.value
-        if (list.isEmpty()) return
-
-        if (_activeIndex.value < 0) {
-            _activeIndex.value = 0
-            _totalDuration.value = list[0].duration
-            playActiveSong(isAuto = isAuto)
-            return
-        }
-
-        if (isAuto && _isSingleLoop.value) {
-            // Replay current song for single loop mode (automatic transition only)
-            _currentTime.value = 0
-            playActiveSong(isAuto = isAuto)
-            return
-        }
-
-        // Explicit Up Next queue wins over shuffle/list order.
-        if (_queue.value.isNotEmpty()) {
+        // Explicit Up Next queue wins over shuffle/list order, and works
+        // even when the main list is empty.
+        if (_queue.value.isNotEmpty() && !(isAuto && _isSingleLoop.value)) {
             val nextQueued = _queue.value.first()
             _queue.value = _queue.value.drop(1)
             playSong(nextQueued)
             return
         }
-
-        // Repeat off: stop after the last track instead of wrapping around.
-        if (isAuto && _repeatMode.value == 0 && !_isShuffle.value &&
-            _activeIndex.value >= list.size - 1
-        ) {
-            val remainingMs = ((_totalDuration.value - _currentTime.value).coerceAtLeast(0)) * 1000L
-            val endingSongId = getActiveSong()?.id
-            scope.launch {
-                delay(remainingMs)
-                if (getActiveSong()?.id == endingSongId && _queue.value.isEmpty()) {
-                    setPlaying(false)
-                    _currentTime.value = 0
-                }
-            }
+        val list = _songs.value
+        if (list.isEmpty()) return
+        val nextIndex = QueueLogic.nextIndex(
+            size = list.size,
+            current = _activeIndex.value,
+            shuffle = _isShuffle.value,
+            repeatMode = _repeatMode.value,
+            isAuto = isAuto
+        )
+        if (nextIndex == null) {
+            // Repeat off + end of list: stop cleanly, keep last song loaded.
+            setPlaying(false)
+            _currentTime.value = 0
+            saveContinuePosition()
             return
         }
-
-        if (_isShuffle.value && list.size > 1) {
-            // Select random next index different from current if possible
-            var nextIndex = (0 until list.size).random()
-            while (nextIndex == _activeIndex.value) {
-                nextIndex = (0 until list.size).random()
-            }
-            _activeIndex.value = nextIndex
-            _totalDuration.value = list[nextIndex].duration
-            playActiveSong(isAuto = isAuto)
-        } else {
-            val nextIndex = (_activeIndex.value + 1) % list.size
-            _activeIndex.value = nextIndex
-            _totalDuration.value = list[nextIndex].duration
-            playActiveSong(isAuto = isAuto)
+        if (_isShuffle.value && _activeIndex.value in list.indices &&
+            nextIndex != _activeIndex.value
+        ) {
+            shuffleHistory.addLast(_activeIndex.value)
+            if (shuffleHistory.size > 100) shuffleHistory.removeFirst()
         }
+        _activeIndex.value = nextIndex
+        _totalDuration.value = list[nextIndex].duration
+        playActiveSong(isAuto = isAuto)
     }
 
     fun playPrevSong(isAuto: Boolean = false) {
@@ -1179,36 +1158,31 @@ object MusicPlayerManager {
             if (!_isPlaying.value) setPlaying(true)
             return
         }
-
-        if (_activeIndex.value < 0) {
-            _activeIndex.value = 0
-            _totalDuration.value = list[0].duration
-            playActiveSong(isAuto = isAuto)
-            return
-        }
-
         if (isAuto && _isSingleLoop.value) {
-            // Replay current song for single loop mode
             _currentTime.value = 0
             playActiveSong(isAuto = isAuto)
             return
         }
-
-        if (_isShuffle.value && list.size > 1) {
-            // Select random prev index different from current if possible
-            var prevIndex = (0 until list.size).random()
-            while (prevIndex == _activeIndex.value) {
-                prevIndex = (0 until list.size).random()
+        // Shuffle: Previous goes back through what was actually heard.
+        if (_isShuffle.value) {
+            while (shuffleHistory.isNotEmpty()) {
+                val prev = shuffleHistory.removeLast()
+                if (prev in list.indices && prev != _activeIndex.value) {
+                    _activeIndex.value = prev
+                    _totalDuration.value = list[prev].duration
+                    playActiveSong(isAuto = isAuto)
+                    return
+                }
             }
-            _activeIndex.value = prevIndex
-            _totalDuration.value = list[prevIndex].duration
-            playActiveSong(isAuto = isAuto)
-        } else {
-            val prevIndex = (_activeIndex.value - 1 + list.size) % list.size
-            _activeIndex.value = prevIndex
-            _totalDuration.value = list[prevIndex].duration
-            playActiveSong(isAuto = isAuto)
         }
+        val prevIndex = QueueLogic.prevIndex(
+            size = list.size,
+            current = _activeIndex.value,
+            shuffle = _isShuffle.value
+        ) ?: return
+        _activeIndex.value = prevIndex
+        _totalDuration.value = list[prevIndex].duration
+        playActiveSong(isAuto = isAuto)
     }
 
     fun setActiveIndex(index: Int, startPlayback: Boolean = true) {

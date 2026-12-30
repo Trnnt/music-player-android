@@ -404,7 +404,14 @@ fun PlayerNowPlaying(
     val artworkOffset = remember { Animatable(0f) }
     var artworkDragY by remember { mutableFloatStateOf(0f) }
     val gestureScope = rememberCoroutineScope()
-    LaunchedEffect(song.id) { artworkOffset.snapTo(0f) }
+    LaunchedEffect(song.id) {
+        // Reset ALL transient gesture/seek state on track change so no
+        // half-finished drag or seek leaks into the next song.
+        artworkOffset.snapTo(0f)
+        artworkDragY = 0f
+        isSeeking = false
+        seekIndicator = null
+    }
     var seekIndicator by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(seekIndicator) {
         if (seekIndicator != null) {

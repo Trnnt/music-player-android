@@ -557,7 +557,7 @@ fun SkiperThemePlayground(
             ) {
                 Text(
                     text = "Reset Options ⚙️",
-                    fontSize = 9.sp,
+                    fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
                     color = themeColors.primary,
                     fontFamily = FontFamily.Monospace

@@ -1,0 +1,71 @@
+package com.example.data
+
+import kotlin.random.Random
+
+/**
+ * Pure playback-order decisions, extracted so they are unit-testable.
+ * Repeat modes: 0 = off, 1 = repeat all, 2 = repeat one.
+ * Sequential order is the default; shuffle only when explicitly enabled.
+ */
+object QueueLogic {
+
+    /** Index to play on "next", or null to stop (repeat off, end of list, auto). */
+    fun nextIndex(
+        size: Int,
+        current: Int,
+        shuffle: Boolean,
+        repeatMode: Int,
+        isAuto: Boolean,
+        random: Random = Random.Default
+    ): Int? {
+        if (size <= 0) return null
+        if (current !in 0 until size) return 0
+        if (isAuto && repeatMode == 2) return current
+        if (shuffle && size > 1) {
+            var next = random.nextInt(size)
+            while (next == current) next = random.nextInt(size)
+            return next
+        }
+        if (current >= size - 1) {
+            // End of list: auto-advance stops when repeat is off;
+            // a manual next tap wraps (user intent).
+            return if (isAuto && repeatMode == 0) null else 0
+        }
+        return current + 1
+    }
+
+    /** Index to play on "previous" without shuffle history. */
+    fun prevIndex(
+        size: Int,
+        current: Int,
+        shuffle: Boolean,
+        random: Random = Random.Default
+    ): Int? {
+        if (size <= 0) return null
+        if (current !in 0 until size) return 0
+        if (shuffle && size > 1) {
+            var prev = random.nextInt(size)
+            while (prev == current) prev = random.nextInt(size)
+            return prev
+        }
+        return (current - 1 + size) % size
+    }
+
+    /** Repeat button cycle: off -> all -> one -> off. */
+    fun nextRepeatMode(current: Int): Int = when (current) {
+        0 -> 1
+        1 -> 2
+        else -> 0
+    }
+
+    /**
+     * A-B loop tap decision. Returns (start, end) after the tap.
+     * Tap 1 marks A, tap 2 (>1s later) marks B, tap 3 clears.
+     * A second tap too close to A re-marks A instead of a useless loop.
+     */
+    fun cycleAbLoop(start: Int?, end: Int?, nowSec: Int): Pair<Int?, Int?> = when {
+        start == null -> nowSec to null
+        end == null -> if (nowSec > start + 1) start to nowSec else nowSec to null
+        else -> null to null
+    }
+}
