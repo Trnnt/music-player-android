@@ -172,3 +172,38 @@ From Nishant's on-device v1.2 screenshot feedback:
   names removed from UI and code (ui/player), app label "MuZik", developer
   credit + version in Profile, store-safe build flag, docs/LAUNCH.md with
   the honest public-launch blocker (unlicensed catalog) and safe paths.
+
+## v1.6 — Bridge Anywhere (2026-12-31)
+
+Bridge gains a second mode next to Same Wi-Fi (LAN): **Anywhere**. The
+phone and the laptop browser meet on a public MQTT relay (secure
+WebSocket, QoS 1, no retained messages; EMQX public broker first, HiveMQ
+as fallback), so cross-play works on different networks — the original
+home-Wi-Fi failure that LAN mode could not fix. One Bridge mode runs at a
+time; both are off by default.
+
+Same security model as LAN, adapted to a relay the user does not control:
+one-time QR/link or 6-digit code (5-minute life, single use, auto-rotates),
+ephemeral ECDH P-256, phone approval after comparing the verification
+code on both screens, then every command/state payload is AES-256-GCM
+encrypted with counter nonces and replay protection. The relay only ever
+carries ciphertext for the session; keys live only in memory, sessions
+expire after 12 hours, and the phone can revoke instantly. Pairing-only
+messages (hello/approval and the short-lived code locator) are plaintext
+by necessity — anyone who learns the 6-digit code inside its 5 minutes
+can *ask* to pair, which is exactly why approval is the lock.
+
+Honest limits:
+- Play-on-this-device works for **online songs only**: the phone resolves
+  the direct stream URL and sends it inside the encrypted state.
+  Downloaded/local songs stay on the phone (the laptop is told
+  `local_only`, and if playback auto-advances to a local track while the
+  laptop owns it, playback comes back to the phone instead of going
+  silent). LAN mode remains the way to play local files on the laptop.
+- A public relay is best-effort infrastructure: if both brokers are down
+  or a network blocks WebSockets, Anywhere reconnects with backoff but
+  cannot pair until one is reachable. The relay can see connection
+  timing/size metadata, never content.
+- The web player is a static page served from the repo
+  (`bridge-web/index.html` via CDN); the pairing secrets ride in the URL
+  fragment and are never sent to that host.

@@ -1,0 +1,1639 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>MuZik Bridge Anywhere</title>
+<!--
+  MuZik Bridge Anywhere web player (v1.6). Single self-contained file.
+  Transport: MQTT 3.1.1 over secure WebSocket via a public relay
+  (EMQX, falling back to HiveMQ). Pairing and session crypto mirror the
+  phone's BridgeCrypto.deriveSessionKeys exactly:
+    ephemeral ECDH P-256, salt = SHA-256(phonePub || browserPub),
+    HKDF-SHA256 info "muzik-bridge-v1 session" (32-byte AES-256 key) and
+    "muzik-bridge-v1 verify" (4 bytes -> verification code "123 456").
+  Envelopes are AES-256-GCM, nonce = direction prefix ("MBw1" web->phone,
+  "MBp1" phone->web) || 8-byte big-endian counter, AAD "muzik-anywhere-v1",
+  base64url without padding, raw uncompressed public keys (65 bytes).
+  Keys live in memory only: nothing sensitive is stored, and reloading
+  this page means pairing again.
+-->
+<script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"></script>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  :root {
+    --bg: #0b0e14; --panel: #121826; --panel-2: #171f30; --line: #24304a;
+    --text: #f2efe6; --muted: #9aa5b8; --faint: #6b768c;
+    --accent: #e0a83e; --accent-ink: #1a1405; --accent-soft: rgba(224,168,62,.13);
+    --danger: #e5534b; --danger-soft: rgba(229,83,75,.13);
+    --ok: #57b98a;
+    --radius: 16px;
+  }
+  html { color-scheme: dark; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
+      Helvetica, Arial, sans-serif;
+    background: var(--bg); color: var(--text); min-height: 100vh;
+    overflow-x: hidden; -webkit-font-smoothing: antialiased;
+  }
+  #bgArt {
+    position: fixed; inset: -70px; width: calc(100% + 140px);
+    height: calc(100% + 140px); object-fit: cover; z-index: 0;
+    filter: blur(70px) brightness(.38) saturate(1.1); opacity: 0;
+    transition: opacity .7s ease; pointer-events: none;
+  }
+  #bgArt.on { opacity: 1; }
+  #bgShade {
+    position: fixed; inset: 0; z-index: 1; pointer-events: none;
+    background: linear-gradient(180deg, rgba(11,14,20,.42), rgba(11,14,20,.94) 78%);
+  }
+  #app { position: relative; z-index: 2; max-width: 1060px; margin: 0 auto;
+         padding: 18px 22px 52px; }
+  .hidden { display: none !important; }
+  button { font-family: inherit; }
+  button:focus-visible, input:focus-visible {
+    outline: 2px solid var(--accent); outline-offset: 2px;
+  }
+
+  /* Header */
+  header { display: flex; align-items: center; gap: 13px; padding: 6px 0 22px; }
+  .logo {
+    width: 40px; height: 40px; border-radius: 12px; flex: none;
+    background: var(--accent); display: flex; align-items: center;
+    justify-content: center;
+  }
+  .logo svg { width: 22px; height: 22px; fill: var(--accent-ink); }
+  header h1 { font-size: 20px; font-weight: 750; letter-spacing: .2px; }
+  header .sub { color: var(--muted); font-size: 13px; margin-top: 1px; }
+  #statusPill {
+    margin-left: auto; display: flex; align-items: center; gap: 8px;
+    background: rgba(18,24,38,.85); border: 1px solid var(--line);
+    padding: 8px 14px; border-radius: 999px; font-size: 13px; font-weight: 650;
+    color: var(--muted); white-space: nowrap;
+  }
+  #statusDot { width: 8px; height: 8px; border-radius: 50%; background: var(--faint); flex: none; }
+  #statusPill.ok { color: var(--text); border-color: rgba(87,185,138,.5); }
+  #statusPill.ok #statusDot { background: var(--ok); }
+  #statusPill.warn { color: var(--accent); border-color: rgba(224,168,62,.5); }
+  #statusPill.warn #statusDot { background: var(--accent); }
+  #statusPill.bad { color: #ff9d97; border-color: rgba(229,83,75,.55); }
+  #statusPill.bad #statusDot { background: var(--danger); }
+  @media (max-width: 560px) {
+    header .sub { display: none; }
+    #statusPill { font-size: 12px; padding: 7px 11px; }
+  }
+
+  /* Pairing / status cards */
+  .card {
+    max-width: 470px; margin: 5vh auto 0; background: rgba(18,24,38,.94);
+    border: 1px solid var(--line); border-radius: 20px; padding: 34px 32px;
+    text-align: center; box-shadow: 0 24px 60px rgba(0,0,0,.55);
+  }
+  .card h2 { font-size: 24px; font-weight: 780; margin-bottom: 10px; }
+  .card p { color: var(--muted); font-size: 15px; line-height: 1.6; }
+  .card p b { color: var(--text); }
+  .card .fine { font-size: 13px; color: var(--faint); margin-top: 16px; }
+  #codeInput {
+    width: 100%; margin: 22px 0 14px; padding: 16px 10px 16px 20px;
+    font-size: 32px; text-align: center; letter-spacing: 12px; font-weight: 800;
+    color: var(--text); background: #0a0e16; border: 1px solid var(--line);
+    border-radius: 14px; outline: none; font-variant-numeric: tabular-nums;
+  }
+  #codeInput::placeholder { color: #39445c; }
+  #codeInput:focus { border-color: var(--accent); }
+  .primaryBtn {
+    width: 100%; padding: 15px; border: none; border-radius: 999px;
+    cursor: pointer; background: var(--accent); color: var(--accent-ink);
+    font-size: 16px; font-weight: 800;
+  }
+  .primaryBtn:hover:not(:disabled) { filter: brightness(1.07); }
+  .primaryBtn:disabled { opacity: .45; cursor: default; }
+  .ghostBtn {
+    width: 100%; padding: 13px; margin-top: 12px; border-radius: 999px;
+    cursor: pointer; background: transparent; color: var(--text);
+    border: 1px solid var(--line); font-size: 15px; font-weight: 700;
+  }
+  .ghostBtn:hover { border-color: var(--muted); }
+  #pairError {
+    color: #ff9d97; font-size: 14px; margin-top: 16px; line-height: 1.55;
+    display: none; text-align: center;
+  }
+  #verifyCode {
+    font-size: 52px; font-weight: 850; letter-spacing: 8px; margin: 24px 0 4px;
+    color: var(--accent); font-variant-numeric: tabular-nums;
+  }
+  #waitDevice { color: var(--text); font-weight: 700; }
+  #waitStatus { margin-top: 14px; }
+  #waitCountdown { color: var(--faint); font-size: 13px; margin-top: 8px;
+                   font-variant-numeric: tabular-nums; }
+  .spinner {
+    width: 36px; height: 36px; margin: 22px auto 4px; border-radius: 50%;
+    border: 4px solid var(--panel-2); border-top-color: var(--accent);
+    animation: spin .8s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) {
+    .spinner { animation-duration: 2.4s; }
+    #bgArt { transition: none; }
+  }
+
+  /* Player */
+  #player {
+    display: grid; gap: 38px; align-items: start;
+    grid-template-columns: minmax(290px, 420px) 1fr;
+    grid-template-areas: "art main" "queue main";
+  }
+  #artCol { grid-area: art; }
+  #mainCol { grid-area: main; min-width: 0; }
+  #queueCard { grid-area: queue; }
+  @media (max-width: 840px) {
+    #player { grid-template-columns: 1fr; gap: 22px;
+              grid-template-areas: "art" "main" "queue"; }
+    #artCol { max-width: 430px; width: 100%; margin: 0 auto; }
+  }
+  #artWrap {
+    position: relative; width: 100%; aspect-ratio: 1; border-radius: var(--radius);
+    overflow: hidden; background: var(--panel-2);
+    box-shadow: 0 24px 60px rgba(0,0,0,.6); border: 1px solid var(--line);
+  }
+  #artImg { width: 100%; height: 100%; object-fit: cover; display: none; }
+  #artFallback {
+    position: absolute; inset: 0; display: flex; align-items: center;
+    justify-content: center; font-family: Georgia, "Times New Roman", serif;
+    font-size: 104px; font-weight: 700; color: rgba(242,239,230,.88);
+  }
+  #contextLabel {
+    color: var(--accent); font-size: 12px; font-weight: 750;
+    letter-spacing: 2.2px; text-transform: uppercase; margin-bottom: 9px;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  #songTitle {
+    font-family: Georgia, "Times New Roman", serif;
+    font-size: clamp(29px, 4vw, 41px); font-weight: 700; line-height: 1.16;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  #songArtist {
+    color: var(--muted); font-size: 18px; margin-top: 7px;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  #songAlbum { color: var(--faint); font-size: 14px; margin-top: 3px;
+               white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .banner {
+    margin-top: 17px; padding: 13px 16px; border-radius: 12px; font-size: 14px;
+    line-height: 1.55; background: var(--accent-soft);
+    border: 1px solid rgba(224,168,62,.42);
+  }
+  .banner.error { background: var(--danger-soft); border-color: rgba(229,83,75,.5); }
+  .banner button {
+    margin-left: 10px; padding: 5px 13px; border-radius: 999px; cursor: pointer;
+    background: transparent; color: var(--text); border: 1px solid var(--muted);
+    font-size: 13px; font-weight: 700;
+  }
+  #ownerRow { display: flex; align-items: center; gap: 10px; margin-top: 17px; flex-wrap: wrap; }
+  #ownerBadge {
+    display: inline-flex; align-items: center; gap: 8px; padding: 7px 13px;
+    border-radius: 999px; font-size: 13px; font-weight: 700;
+    background: rgba(18,24,38,.85); border: 1px solid var(--line); color: var(--muted);
+  }
+  #ownerBadge svg { width: 15px; height: 15px; fill: currentColor; }
+  #ownerBadge.you { color: var(--accent); border-color: rgba(224,168,62,.55); }
+  #connNote { color: var(--faint); font-size: 13px; }
+  #connNote.bad { color: #ff9d97; }
+
+  #seekRow { margin-top: 26px; }
+  input[type=range] {
+    -webkit-appearance: none; appearance: none; width: 100%; height: 5px;
+    border-radius: 3px; background: var(--panel-2); outline: none; cursor: pointer;
+  }
+  input[type=range]::-webkit-slider-thumb {
+    -webkit-appearance: none; width: 15px; height: 15px; border-radius: 50%;
+    background: var(--text); cursor: pointer; border: none;
+  }
+  input[type=range]::-moz-range-thumb {
+    width: 15px; height: 15px; border: none; border-radius: 50%;
+    background: var(--text); cursor: pointer;
+  }
+  #timeRow {
+    display: flex; justify-content: space-between; color: var(--muted);
+    font-size: 13px; margin-top: 8px; font-variant-numeric: tabular-nums;
+  }
+  #controls {
+    display: flex; align-items: center; justify-content: space-between;
+    margin-top: 12px; max-width: 520px;
+  }
+  .ctlBtn {
+    background: none; border: none; cursor: pointer; color: var(--muted);
+    width: 52px; height: 52px; display: flex; align-items: center;
+    justify-content: center; border-radius: 50%; position: relative; flex: none;
+  }
+  .ctlBtn svg { width: 27px; height: 27px; fill: currentColor; }
+  .ctlBtn.big svg { width: 40px; height: 40px; }
+  .ctlBtn:hover { color: var(--text); }
+  .ctlBtn.active { color: var(--accent); }
+  .ctlBtn.active::after {
+    content: ''; position: absolute; bottom: 3px; left: 50%;
+    transform: translateX(-50%); width: 5px; height: 5px; border-radius: 50%;
+    background: var(--accent);
+  }
+  .ctlBtn .oneBadge {
+    position: absolute; top: 5px; right: 6px; font-size: 11px; font-weight: 850;
+    color: var(--accent); display: none;
+  }
+  .ctlBtn.repeatOne .oneBadge { display: block; }
+  #playBtn {
+    width: 72px; height: 72px; border-radius: 50%; background: var(--text);
+    border: none; cursor: pointer; display: flex; align-items: center;
+    justify-content: center; flex: none; transition: transform .12s ease;
+  }
+  #playBtn svg { width: 34px; height: 34px; fill: #141a28; }
+  #playBtn:hover { transform: scale(1.05); }
+  #secondaryRow {
+    display: flex; align-items: center; gap: 6px; margin-top: 14px; max-width: 520px;
+  }
+  .miniBtn {
+    background: none; border: none; cursor: pointer; color: var(--muted);
+    width: 46px; height: 46px; display: flex; align-items: center;
+    justify-content: center; border-radius: 50%; font-size: 13px;
+    font-weight: 800; flex: none;
+  }
+  .miniBtn svg { width: 23px; height: 23px; fill: currentColor; }
+  .miniBtn:hover { color: var(--text); }
+  .miniBtn.active { color: var(--danger); }
+  #speedBtn { width: auto; padding: 0 10px; }
+  #speedBtn.active { color: var(--accent); }
+  #volumeWrap { display: flex; align-items: center; gap: 9px; flex: 1; margin-left: 6px; min-width: 90px; }
+  #volumeBtn { width: 34px; height: 40px; }
+  #volumeBtn svg { width: 21px; height: 21px; }
+  #handoffBtn {
+    width: 100%; max-width: 520px; margin-top: 24px; padding: 16px;
+    border-radius: 999px; cursor: pointer; font-size: 16px; font-weight: 800;
+    border: 1px solid rgba(224,168,62,.55); background: var(--accent-soft);
+    color: var(--accent);
+  }
+  #handoffBtn:hover:not(:disabled) { background: rgba(224,168,62,.22); }
+  #handoffBtn:disabled { opacity: .42; cursor: default; }
+  #disconnectBtn {
+    display: block; margin: 18px 0 0; padding: 6px 2px; background: none;
+    border: none; cursor: pointer; color: var(--faint); font-size: 13px;
+    font-weight: 650; text-decoration: underline; text-underline-offset: 3px;
+  }
+  #disconnectBtn:hover { color: var(--muted); }
+
+  #queueCard {
+    background: rgba(18,24,38,.88); border: 1px solid var(--line);
+    border-radius: var(--radius); padding: 18px;
+  }
+  #queueCard h3 { font-size: 16px; font-weight: 780; margin-bottom: 10px; }
+  .queueItem {
+    display: flex; align-items: center; gap: 13px; padding: 9px 8px;
+    border-radius: 10px; cursor: pointer; width: 100%; text-align: left;
+    background: none; border: none; color: var(--text);
+  }
+  .queueItem:hover { background: rgba(242,239,230,.06); }
+  .queueItem img, .queueThumb {
+    width: 46px; height: 46px; border-radius: 8px; object-fit: cover;
+    background: var(--panel-2); flex: none; display: flex; align-items: center;
+    justify-content: center; font-weight: 800; color: rgba(242,239,230,.85);
+    font-family: Georgia, "Times New Roman", serif;
+  }
+  .queueMeta { min-width: 0; flex: 1; }
+  .queueTitle { font-size: 15px; font-weight: 700; white-space: nowrap;
+                overflow: hidden; text-overflow: ellipsis; }
+  .queueArtist { color: var(--muted); font-size: 13px; white-space: nowrap;
+                 overflow: hidden; text-overflow: ellipsis; }
+  .queueDur { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+  #queueEmpty { color: var(--muted); font-size: 14px; padding: 6px 8px; line-height: 1.55; }
+</style>
+</head>
+<body>
+<img id="bgArt" alt="" aria-hidden="true">
+<div id="bgShade"></div>
+<div id="app">
+  <header>
+    <div class="logo" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3v10.55A4 4 0 1 0 14 17V7h4V3h-6z"/></svg></div>
+    <div>
+      <h1>MuZik Bridge</h1>
+      <div class="sub" id="deviceSub">Anywhere · control your phone from any network</div>
+    </div>
+    <div id="statusPill" role="status" aria-live="polite">
+      <span id="statusDot"></span><span id="statusText">Not paired</span>
+    </div>
+  </header>
+
+  <!-- Screen 1: enter code -->
+  <section class="card" id="entryCard">
+    <h2>Pair with your phone</h2>
+    <p>Open <b>MuZik Bridge → Anywhere</b> on your phone, then scan its QR code
+       or type the 6-digit code shown there. The code works once and expires
+       in 5 minutes.</p>
+    <input id="codeInput" inputmode="numeric" autocomplete="one-time-code"
+           maxlength="6" placeholder="000000" aria-label="6-digit pairing code">
+    <button class="primaryBtn" id="codeBtn">Pair securely</button>
+    <p class="fine">Commands and playback state travel through a public relay,
+       end-to-end encrypted. The relay can see neither your music nor your
+       controls.</p>
+  </section>
+
+  <!-- Screen 2: connecting / waiting for approval -->
+  <section class="card hidden" id="waitCard">
+    <h2 id="waitTitle">Connecting securely…</h2>
+    <p>Check this code matches the one on your phone, then tap
+       <b>Approve</b> there.</p>
+    <div id="verifyCode" aria-label="Verification code">--- ---</div>
+    <p>This device: <span id="waitDevice"></span></p>
+    <div class="spinner" aria-hidden="true"></div>
+    <p id="waitStatus" role="status" aria-live="polite">Reaching your phone…</p>
+    <p id="waitCountdown"></p>
+    <button class="ghostBtn" id="waitCancelBtn">Cancel</button>
+  </section>
+
+  <!-- Ended: denied / expired / revoked / stopped / disconnected -->
+  <section class="card hidden" id="endedCard">
+    <h2 id="endedTitle">Pairing ended</h2>
+    <p id="endedText"></p>
+    <button class="primaryBtn" id="endedRetryBtn" style="margin-top:22px">Pair again</button>
+  </section>
+
+  <div id="pairError" role="alert"></div>
+
+  <!-- Screen 3: player -->
+  <section id="player" class="hidden">
+    <div id="artCol">
+      <div id="artWrap">
+        <div id="artFallback">M</div>
+        <img id="artImg" alt="">
+      </div>
+    </div>
+    <div id="mainCol">
+      <div id="contextLabel">MuZik</div>
+      <div id="songTitle">Nothing playing</div>
+      <div id="songArtist">Pick a song on your phone</div>
+      <div id="songAlbum"></div>
+      <div id="ownerRow">
+        <span id="ownerBadge">
+          <svg viewBox="0 0 24 24"><path d="M17 1H7a2 2 0 0 0-2 2v18a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V3a2 2 0 0 0-2-2zm0 18H7V5h10v14z"/></svg>
+          <span id="ownerText">Playing on phone</span>
+        </span>
+        <span id="connNote">Encrypted session</span>
+      </div>
+      <div class="banner hidden" id="infoBanner"></div>
+      <div class="banner error hidden" id="errorBanner"></div>
+      <div id="seekRow">
+        <input type="range" id="seekBar" min="0" max="100" value="0" step="0.1"
+               aria-label="Seek">
+        <div id="timeRow"><span id="elapsed">0:00</span><span id="remaining">-0:00</span></div>
+      </div>
+      <div id="controls">
+        <button class="ctlBtn" id="shuffleBtn" title="Shuffle" aria-label="Shuffle" aria-pressed="false">
+          <svg viewBox="0 0 24 24"><path d="M10.59 9.17 5.41 4 4 5.41l5.17 5.17 1.42-1.41zM14.5 4l2.04 2.04L4 18.59 5.41 20 17.96 7.46 20 9.5V4h-5.5zm.33 9.41-1.41 1.41 3.13 3.13L14.5 20H20v-5.5l-2.04 2.04-3.13-3.13z"/></svg>
+        </button>
+        <button class="ctlBtn big" id="prevBtn" title="Previous" aria-label="Previous">
+          <svg viewBox="0 0 24 24"><path d="M6 6h2v12H6zm3.5 6 8.5 6V6z"/></svg>
+        </button>
+        <button id="playBtn" title="Play / pause" aria-label="Play or pause">
+          <svg id="playIcon" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+        </button>
+        <button class="ctlBtn big" id="nextBtn" title="Next" aria-label="Next">
+          <svg viewBox="0 0 24 24"><path d="M16 6h2v12h-2zM6 18l8.5-6L6 6z"/></svg>
+        </button>
+        <button class="ctlBtn" id="repeatBtn" title="Repeat" aria-label="Repeat" aria-pressed="false">
+          <svg viewBox="0 0 24 24"><path d="M7 7h10v3l4-4-4-4v3H5v6h2V7zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2v4z"/></svg>
+          <span class="oneBadge">1</span>
+        </button>
+      </div>
+      <div id="secondaryRow">
+        <button class="miniBtn" id="likeBtn" title="Like" aria-label="Like" aria-pressed="false">
+          <svg viewBox="0 0 24 24"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg>
+        </button>
+        <button class="miniBtn" id="speedBtn" title="Playback speed" aria-label="Playback speed">1x</button>
+        <div id="volumeWrap">
+          <button class="miniBtn" id="volumeBtn" title="Mute / unmute" aria-label="Mute or unmute">
+            <svg viewBox="0 0 24 24"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3a4.5 4.5 0 0 0-2.5-4v8a4.5 4.5 0 0 0 2.5-4zM14 3.2v2.1a7 7 0 0 1 0 13.4v2.1a9 9 0 0 0 0-17.6z"/></svg>
+          </button>
+          <input type="range" id="volumeBar" min="0" max="1" step="0.01" value="0.8"
+                 aria-label="Volume">
+        </div>
+      </div>
+      <button id="handoffBtn">Play on this device</button>
+      <button id="disconnectBtn">Disconnect this device</button>
+    </div>
+    <div id="queueCard">
+      <h3 id="queueTitle">Up Next</h3>
+      <div id="queueList"></div>
+      <div id="queueEmpty" class="hidden">Nothing queued. Songs you queue or play
+        next on the phone appear here.</div>
+    </div>
+  </section>
+</div>
+<audio id="audio" preload="auto"></audio>
+<noscript><p style="text-align:center;padding:20px">MuZik Bridge Anywhere needs JavaScript.</p></noscript>
+<script>
+'use strict';
+/* ================= Session crypto (WebCrypto) =================
+   Byte-for-byte compatible with the phone's BridgeCrypto:
+   ECDH P-256 shared secret (32-byte X coordinate), salt =
+   SHA-256(phonePub || browserPub), HKDF-SHA256 with the two info
+   strings below, AES-256-GCM envelopes with counter nonces.       */
+// __CRYPTO_START__
+const BridgeCryptoWeb = (() => {
+  const subtle = globalThis.crypto && globalThis.crypto.subtle;
+  const enc = new TextEncoder();
+  const dec = new TextDecoder();
+  const AAD = enc.encode('muzik-anywhere-v1');
+  const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+
+  function b64urlEncode(bytes) {
+    let out = '';
+    for (let i = 0; i < bytes.length; i += 3) {
+      const a = bytes[i];
+      const b = i + 1 < bytes.length ? bytes[i + 1] : 0;
+      const c = i + 2 < bytes.length ? bytes[i + 2] : 0;
+      const n = (a << 16) | (b << 8) | c;
+      out += B64[(n >> 18) & 63] + B64[(n >> 12) & 63];
+      if (i + 1 < bytes.length) out += B64[(n >> 6) & 63];
+      if (i + 2 < bytes.length) out += B64[n & 63];
+    }
+    return out;
+  }
+
+  function b64urlDecode(text) {
+    const clean = String(text).trim().replace(/=+$/, '');
+    if (!clean || clean.length % 4 === 1) throw new Error('bad base64url');
+    const out = [];
+    let buffer = 0, bits = 0;
+    for (const ch of clean) {
+      const v = B64.indexOf(ch);
+      if (v < 0) throw new Error('bad base64url');
+      buffer = (buffer << 6) | v;
+      bits += 6;
+      if (bits >= 8) { bits -= 8; out.push((buffer >> bits) & 255); }
+    }
+    return new Uint8Array(out);
+  }
+
+  function concat(a, b) {
+    const out = new Uint8Array(a.length + b.length);
+    out.set(a); out.set(b, a.length);
+    return out;
+  }
+
+  /* Nonce: 4-byte direction prefix || 8-byte big-endian counter. */
+  function nonceFor(prefix, counter) {
+    const nonce = new Uint8Array(12);
+    nonce.set(enc.encode(prefix).subarray(0, 4), 0);
+    let c = BigInt(counter);
+    for (let i = 7; i >= 0; i--) { nonce[4 + i] = Number(c & 255n); c >>= 8n; }
+    return nonce;
+  }
+
+  async function generateKeyPair() {
+    if (!subtle) throw new Error('WebCrypto unavailable');
+    const keyPair = await subtle.generateKey(
+      { name: 'ECDH', namedCurve: 'P-256' }, false, ['deriveBits']);
+    const publicKeyRaw = new Uint8Array(
+      await subtle.exportKey('raw', keyPair.publicKey)); // 65B uncompressed
+    if (publicKeyRaw.length !== 65 || publicKeyRaw[0] !== 0x04) {
+      throw new Error('unexpected public key encoding');
+    }
+    return { privateKey: keyPair.privateKey, publicKeyRaw };
+  }
+
+  /*
+   * Derive the session AES key + verification code. phonePubRaw and
+   * browserPubRaw are always passed in that order (whoever calls), so
+   * both sides compute the same salt and the same code.
+   */
+  async function deriveSession(myKeyPair, peerPubRaw, phonePubRaw, browserPubRaw) {
+    if (!subtle) throw new Error('WebCrypto unavailable');
+    if (!peerPubRaw || peerPubRaw.length !== 65 || peerPubRaw[0] !== 0x04) {
+      throw new Error('bad peer public key');
+    }
+    const peerKey = await subtle.importKey(
+      'raw', peerPubRaw, { name: 'ECDH', namedCurve: 'P-256' }, false, []);
+    const shared = new Uint8Array(await subtle.deriveBits(
+      { name: 'ECDH', public: peerKey }, myKeyPair.privateKey, 256));
+    try {
+      const salt = new Uint8Array(await subtle.digest(
+        'SHA-256', concat(phonePubRaw, browserPubRaw)));
+      const ikm = await subtle.importKey('raw', shared, 'HKDF', false, ['deriveBits']);
+      const hkdf = (info, bits) => subtle.deriveBits(
+        { name: 'HKDF', hash: 'SHA-256', salt, info: enc.encode(info) }, ikm, bits);
+      const aesRaw = new Uint8Array(await hkdf('muzik-bridge-v1 session', 256));
+      const codeBytes = new Uint8Array(await hkdf('muzik-bridge-v1 verify', 32));
+      const aesKey = await subtle.importKey(
+        'raw', aesRaw, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
+      aesRaw.fill(0);
+      const codeValue = new DataView(
+        codeBytes.buffer, codeBytes.byteOffset, 4).getUint32(0);
+      const code = String(codeValue % 1000000).padStart(6, '0');
+      return { aesKey, verificationCode: code.slice(0, 3) + ' ' + code.slice(3) };
+    } finally {
+      shared.fill(0);
+    }
+  }
+
+  /* Envelope: {"ctr":n,"data":"<b64url AES-256-GCM ciphertext+tag>"} */
+  async function encryptEnvelope(aesKey, prefix, ctr, plaintextObj) {
+    const ct = await subtle.encrypt(
+      { name: 'AES-GCM', iv: nonceFor(prefix, ctr), additionalData: AAD, tagLength: 128 },
+      aesKey, enc.encode(JSON.stringify(plaintextObj)));
+    return { ctr, data: b64urlEncode(new Uint8Array(ct)) };
+  }
+
+  async function decryptEnvelope(aesKey, prefix, envelope) {
+    const ct = b64urlDecode(envelope.data);
+    const plain = await subtle.decrypt(
+      { name: 'AES-GCM', iv: nonceFor(prefix, envelope.ctr), additionalData: AAD, tagLength: 128 },
+      aesKey, ct);
+    return JSON.parse(dec.decode(plain));
+  }
+
+  return { b64urlEncode, b64urlDecode, nonceFor, generateKeyPair,
+           deriveSession, encryptEnvelope, decryptEnvelope };
+})();
+// __CRYPTO_END__
+
+/* ================= App ================= */
+const C = BridgeCryptoWeb;
+const el = (id) => document.getElementById(id);
+const audio = el('audio');
+
+const BROKERS = ['wss://broker.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt'];
+const TOPIC_BASE = 'muzik/bridge/v1/';
+const LOCATOR_WAIT_MS = 25000;          // spec: wait <= 25s for the code locator
+const PAIRING_TTL_MS = 5 * 60 * 1000;   // spec: pairing code expiry
+const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
+const HELLO_REPUBLISH_MS = 15000;
+const HEARTBEAT_MS = 2000;              // spec: handoff heartbeat every 2s
+const SEND_PREFIX = 'MBw1';             // web -> phone
+const RECV_PREFIX = 'MBp1';             // phone -> web
+
+/* Session state. Keys exist only in these variables (memory only). */
+let phase = 'entry'; // entry | locator | waiting | player | ended
+let room = null;
+let phonePubRaw = null;
+let pairingExpiresAt = 0;
+let session = null;  // { aesKey, verificationCode, sendCtr, lastRecvCtr, approvedAt }
+let state = null;
+let stateReceivedAt = 0;
+let deviceLabel = deviceName();
+
+/* MQTT state */
+let mqttClient = null;
+let mqttGen = 0;               // invalidates events from replaced clients
+let brokerIdx = 0;
+let mqttConnected = false;
+let mqttEverConnected = false;
+let mqttIntentionalStop = false;
+let offlineSince = 0;
+let reconnectTimer = null;
+let connectWatchdog = null;
+const desiredSubs = new Set();
+let onMqttReady = null;        // one-shot callback after (re)connect + subscribe
+
+/* Timers / playback bookkeeping */
+let locatorTimer = null;
+let helloTimer = null;
+let heartbeatTimer = null;
+let lastHeartbeatAt = 0;
+let loadedKey = null;          // songId:trackNonce currently in <audio>
+let loadingKey = null;
+let loadedUrl = null;
+let lastSeekNonce = -1;
+let queueSignature = '';
+let seeking = false;
+let volumeTimer = null;
+let lastVolume = 0.8;
+let seekOverride = null;       // { pos, at } optimistic position after local seek
+let handoffPendingSince = 0;   // >0 while a handoff/bringBack is unconfirmed
+let handoffKind = null;        // 'handoff' | 'bringBack'
+let streamErrorFor = null;     // track key already reported to the phone
+let sendChain = Promise.resolve();
+let mediaSongId = null;
+let locatorTopic = null;
+let localError = '';
+let localInfo = '';
+let localInfoUntil = 0;
+let lastLocalVolumeAt = 0;
+
+function deviceName() {
+  const ua = navigator.userAgent;
+  const browser = /Edg\//.test(ua) ? 'Edge' : /OPR\//.test(ua) ? 'Opera' :
+    /Chrome\//.test(ua) ? 'Chrome' : /Firefox\//.test(ua) ? 'Firefox' :
+    /Safari\//.test(ua) ? 'Safari' : 'Browser';
+  const os = /Windows/.test(ua) ? 'Windows' : /Macintosh|Mac OS/.test(ua) ? 'Mac' :
+    /Android/.test(ua) ? 'Android' : /iPhone|iPad/.test(ua) ? 'iOS' :
+    /Linux/.test(ua) ? 'Linux' : 'device';
+  return browser + ' on ' + os;
+}
+
+function fmt(sec) {
+  sec = Math.max(0, Math.floor(sec || 0));
+  return Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0');
+}
+function initials(title) {
+  const words = String(title || 'M').trim().split(/\s+/);
+  return ((words[0] || 'M')[0] + (words[1] ? words[1][0] : '')).toUpperCase();
+}
+function safeHttpUrl(url) {
+  if (typeof url !== 'string' || !url) return null;
+  try {
+    const u = new URL(url);
+    return (u.protocol === 'https:' || u.protocol === 'http:') ? u.href : null;
+  } catch (e) { return null; }
+}
+function safeColor(hex) {
+  return (typeof hex === 'string' && /^#[0-9a-fA-F]{3,8}$/.test(hex)) ? hex : null;
+}
+function randomHex(bytes) {
+  const b = new Uint8Array(bytes);
+  crypto.getRandomValues(b);
+  return Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
+}
+
+/* ---------- Screens / status ---------- */
+function showScreen(name) {
+  el('entryCard').classList.toggle('hidden', name !== 'entry');
+  el('waitCard').classList.toggle('hidden', name !== 'waiting');
+  el('endedCard').classList.toggle('hidden', name !== 'ended');
+  el('player').classList.toggle('hidden', name !== 'player');
+  if (name !== 'entry') showPairError('');
+}
+function setStatus(text, kind) {
+  el('statusText').textContent = text;
+  el('statusPill').className = kind || '';
+}
+function showPairError(msg) {
+  const e = el('pairError');
+  e.textContent = msg || '';
+  e.style.display = msg ? 'block' : 'none';
+  if (msg) e.scrollIntoView({ block: 'nearest' });
+}
+function showBanner(id, text, withRetry) {
+  const banner = el(id);
+  banner.textContent = '';
+  if (!text) { banner.classList.add('hidden'); return; }
+  banner.appendChild(document.createTextNode(text));
+  if (withRetry) {
+    const btn = document.createElement('button');
+    btn.textContent = 'Retry';
+    btn.addEventListener('click', () => sendCmd({ action: 'retry' }));
+    banner.appendChild(btn);
+  }
+  banner.classList.remove('hidden');
+}
+
+function renderErrorBanner() {
+  if (state && state.error) showBanner('errorBanner', state.error, true);
+  else showBanner('errorBanner', localError, false);
+}
+function setLocalError(text) { localError = text || ''; renderErrorBanner(); }
+function setLocalInfo(text) {
+  localInfo = text || '';
+  localInfoUntil = text ? Date.now() + 20000 : 0;
+}
+
+/* ================= MQTT transport =================
+   One client at a time, manual reconnect so broker fallback is
+   deterministic: EMQX first; if it never connects (or stays down
+   for 45s mid-session), switch to HiveMQ and resubscribe. Session
+   keys and envelope counters survive a broker switch.            */
+function topic(name) { return TOPIC_BASE + room + '/' + name; }
+
+function subscribeTopic(t) {
+  desiredSubs.add(t);
+  if (mqttClient && mqttConnected) mqttClient.subscribe(t, { qos: 1 });
+}
+function unsubscribeTopic(t) {
+  desiredSubs.delete(t);
+  if (mqttClient && mqttConnected) mqttClient.unsubscribe(t);
+}
+function publishRaw(t, payload) {
+  if (!mqttClient || !mqttConnected) return false;
+  mqttClient.publish(t, payload, { qos: 1, retain: false });
+  return true;
+}
+
+function connectMqtt() {
+  if (typeof mqtt === 'undefined') {
+    endSession('Could not load the connection library',
+      'The MQTT library failed to download (network or content blocker). ' +
+      'Check your connection and reload this page.');
+    return;
+  }
+  stopMqttClient();
+  mqttIntentionalStop = false;
+  const gen = ++mqttGen;
+  const client = mqtt.connect(BROKERS[brokerIdx], {
+    clientId: 'muzik-web-' + randomHex(8),
+    protocolVersion: 4, // MQTT 3.1.1
+    clean: true,
+    keepalive: 30,
+    connectTimeout: 8000,
+    reconnectPeriod: 0, // manual reconnect / broker fallback below
+  });
+  mqttClient = client;
+  mqttConnected = false;
+
+  clearTimeout(connectWatchdog);
+  connectWatchdog = setTimeout(() => {
+    if (gen === mqttGen && !mqttConnected) {
+      try { client.end(true); } catch (e) { /* already gone */ }
+      handleMqttDown(gen);
+    }
+  }, 10000);
+
+  client.on('connect', () => {
+    if (gen !== mqttGen) return;
+    clearTimeout(connectWatchdog);
+    mqttConnected = true;
+    mqttEverConnected = true;
+    offlineSince = 0;
+    desiredSubs.forEach((t) => client.subscribe(t, { qos: 1 }));
+    onMqttConnected();
+    if (onMqttReady) { const cb = onMqttReady; onMqttReady = null; cb(); }
+  });
+  client.on('message', (t, payload) => {
+    if (gen !== mqttGen) return;
+    onMqttMessage(t, payload.toString());
+  });
+  client.on('close', () => {
+    if (gen !== mqttGen || mqttIntentionalStop) return;
+    mqttConnected = false;
+    handleMqttDown(gen);
+  });
+  client.on('error', () => { /* 'close' follows; handled there */ });
+}
+
+function handleMqttDown(gen) {
+  if (gen !== mqttGen || mqttIntentionalStop) return;
+  if (phase === 'ended' || phase === 'entry') return;
+  if (!offlineSince) offlineSince = Date.now();
+  updateConnectionUi();
+  clearTimeout(reconnectTimer);
+  reconnectTimer = setTimeout(() => {
+    if (mqttIntentionalStop || phase === 'ended' || phase === 'entry') return;
+    const downFor = Date.now() - offlineSince;
+    if ((!mqttEverConnected && brokerIdx === 0) || downFor > 45000) {
+      brokerIdx = (brokerIdx + 1) % BROKERS.length; // EMQX -> HiveMQ fallback
+      offlineSince = Date.now();
+    }
+    connectMqtt();
+  }, mqttEverConnected ? 2500 : 600);
+}
+
+function stopMqttClient() {
+  clearTimeout(reconnectTimer);
+  clearTimeout(connectWatchdog);
+  if (mqttClient) {
+    mqttIntentionalStop = true;
+    mqttGen++; // stale events from this client are ignored
+    try { mqttClient.end(true); } catch (e) { /* already gone */ }
+    mqttClient = null;
+  }
+  mqttConnected = false;
+}
+
+function onMqttConnected() {
+  updateConnectionUi();
+  if (phase === 'waiting') {
+    el('waitStatus').textContent = 'Waiting for approval on your phone…';
+    publishHello();
+  }
+}
+
+function updateConnectionUi() {
+  if (phase === 'player') {
+    if (mqttConnected) {
+      setStatus('Encrypted session', 'ok');
+    } else {
+      setStatus('Reconnecting…', 'warn');
+    }
+  } else if (phase === 'waiting' || phase === 'locator') {
+    setStatus(mqttConnected ? 'Pairing…' : 'Connecting…', 'warn');
+    if (!mqttConnected && phase === 'waiting') {
+      el('waitStatus').textContent = 'Connection interrupted — reconnecting…';
+    }
+  }
+  refreshConnNote();
+}
+
+function refreshConnNote() {
+  if (phase !== 'player') return;
+  const note = el('connNote');
+  if (!mqttConnected) {
+    note.textContent = 'Reconnecting to the relay…';
+    note.classList.add('bad');
+  } else if (!state) {
+    note.textContent = 'Connected — waiting for your phone…';
+    note.classList.remove('bad');
+  } else if (Date.now() - stateReceivedAt > 6000) {
+    note.textContent = 'Phone not responding — is MuZik still open?';
+    note.classList.add('bad');
+  } else {
+    note.textContent = 'Encrypted session · relay cannot read it';
+    note.classList.remove('bad');
+  }
+}
+
+/* ================= Pairing ================= */
+function resetToEntry(errorMsg) {
+  phase = 'entry';
+  clearPairingTimers();
+  stopMqttClient();
+  desiredSubs.clear();
+  session = null; state = null; room = null; phonePubRaw = null;
+  queueSignature = '';
+  localError = ''; localInfo = '';
+  stopLocalAudio();
+  showScreen('entry');
+  setStatus('Not paired', '');
+  el('codeBtn').disabled = false;
+  el('codeBtn').textContent = 'Pair securely';
+  if (errorMsg) showPairError(errorMsg);
+}
+
+function clearPairingTimers() {
+  clearTimeout(locatorTimer);
+  clearInterval(helloTimer);
+  locatorTimer = helloTimer = null;
+}
+
+function endSession(title, text) {
+  /* Revoked / stopped / denied / expired / local disconnect:
+     drop keys and audio first, then show why. */
+  phase = 'ended';
+  clearPairingTimers();
+  clearInterval(heartbeatTimer);
+  heartbeatTimer = null;
+  stopMqttClient();
+  desiredSubs.clear();
+  session = null; state = null; room = null; phonePubRaw = null;
+  handoffPendingSince = 0; handoffKind = null;
+  queueSignature = '';
+  localError = ''; localInfo = '';
+  stopLocalAudio();
+  el('bgArt').classList.remove('on');
+  el('endedTitle').textContent = title;
+  el('endedText').textContent = text;
+  showScreen('ended');
+  setStatus('Not paired', '');
+}
+
+/* Manual code: subscribe to the code topic and wait for the phone's
+   hello-locator (room + phone public key), at most 25 seconds. */
+function startCodePairing(code) {
+  if (!window.isSecureContext || !crypto.subtle) {
+    showPairError('Secure pairing needs a secure (HTTPS) page in a modern ' +
+      'browser. Open the link from your phone instead.');
+    return;
+  }
+  phase = 'locator';
+  brokerIdx = 0; mqttEverConnected = false; offlineSince = 0;
+  el('codeBtn').disabled = true;
+  el('codeBtn').textContent = 'Looking for your phone…';
+  showPairError('');
+  setStatus('Connecting…', 'warn');
+  locatorTopic = TOPIC_BASE + 'code/' + code;
+  desiredSubs.clear();
+  subscribeTopic(locatorTopic);
+  connectMqtt();
+  clearTimeout(locatorTimer);
+  locatorTimer = setTimeout(() => {
+    if (phase !== 'locator') return;
+    resetToEntry('No phone answered for that code. Make sure Bridge Anywhere ' +
+      'is on in MuZik, the code is still showing, and both devices have ' +
+      'internet — then try the fresh code.');
+  }, LOCATOR_WAIT_MS);
+}
+
+/* QR/link (room + phonePub known) or locator result: derive keys,
+   show the verification code, publish hello, wait for approval. */
+async function startPairing(pairRoom, pairPhonePub, expiresAt) {
+  phase = 'waiting';
+  room = pairRoom;
+  phonePubRaw = pairPhonePub;
+  pairingExpiresAt = expiresAt || (Date.now() + PAIRING_TTL_MS);
+  showScreen('waiting');
+  el('waitTitle').textContent = 'Connecting securely…';
+  el('verifyCode').textContent = '--- ---';
+  el('waitDevice').textContent = deviceLabel;
+  el('waitStatus').textContent = 'Reaching your phone…';
+  setStatus('Pairing…', 'warn');
+
+  let keyPair, derived;
+  try {
+    keyPair = await C.generateKeyPair();
+    derived = await C.deriveSession(
+      keyPair, phonePubRaw, phonePubRaw, keyPair.publicKeyRaw);
+  } catch (e) {
+    endSession('Secure pairing failed',
+      'This browser could not set up the encrypted session. Try an updated ' +
+      'Chrome, Edge, Firefox or Safari over the HTTPS link from your phone.');
+    return;
+  }
+  if (phase !== 'waiting') return; // cancelled while deriving
+  session = {
+    aesKey: derived.aesKey,
+    verificationCode: derived.verificationCode,
+    browserPubRaw: keyPair.publicKeyRaw,
+    sendCtr: 0,
+    lastRecvCtr: -1,
+    approvedAt: 0,
+  };
+  /* Show the code BEFORE approval so it can be compared with the phone. */
+  el('verifyCode').textContent = session.verificationCode;
+  el('waitTitle').textContent = 'Confirm on your phone';
+
+  /* Subscribe before publishing hello so the approval cannot be missed. */
+  desiredSubs.clear();
+  subscribeTopic(topic('pair'));
+  subscribeTopic(topic('state'));
+  if (!mqttClient) { brokerIdx = 0; mqttEverConnected = false; connectMqtt(); }
+  else if (mqttConnected) publishHello();
+  updateConnectionUi();
+
+  /* Re-publish hello while waiting: if the first one raced the phone's
+     subscription, a repeat (same public key, same code) still pairs;
+     the phone ignores repeats once a pairing is pending. */
+  clearInterval(helloTimer);
+  helloTimer = setInterval(() => {
+    if (phase !== 'waiting') { clearInterval(helloTimer); return; }
+    if (Date.now() > pairingExpiresAt) {
+      endSession('Pairing code expired',
+        'The code timed out before approval. Open Bridge Anywhere on your ' +
+        'phone for a fresh code, then pair again.');
+      return;
+    }
+    if (mqttConnected) publishHello();
+  }, HELLO_REPUBLISH_MS);
+}
+
+function publishHello() {
+  if (!session || phase !== 'waiting') return;
+  publishRaw(topic('hello'), JSON.stringify({
+    v: 1,
+    browserPub: C.b64urlEncode(session.browserPubRaw),
+    deviceName: deviceLabel,
+    ts: Date.now(),
+  }));
+}
+
+function onApproved() {
+  if (phase === 'player') return;
+  phase = 'player';
+  clearPairingTimers();
+  session.approvedAt = Date.now();
+  unsubscribeTopic(topic('pair'));
+  showScreen('player');
+  el('deviceSub').textContent = deviceLabel + ' · paired with your phone';
+  setStatus('Encrypted session', 'ok');
+  refreshConnNote();
+  clearInterval(heartbeatTimer);
+  heartbeatTimer = setInterval(sendHeartbeat, HEARTBEAT_MS);
+}
+
+/* ================= Incoming messages ================= */
+function onMqttMessage(t, text) {
+  let msg;
+  try { msg = JSON.parse(text); } catch (e) { return; }
+  if (!msg || typeof msg !== 'object') return;
+
+  if (phase === 'locator' && t.startsWith(TOPIC_BASE + 'code/')) {
+    onLocator(msg);
+    return;
+  }
+  if (!room) return;
+  if (t === topic('pair')) onPairMessage(msg);
+  else if (t === topic('state')) onStateEnvelope(msg);
+}
+
+function onLocator(msg) {
+  const roomOk = typeof msg.room === 'string' && /^[0-9a-fA-F]{32}$/.test(msg.room);
+  let pub = null;
+  try { pub = C.b64urlDecode(msg.phonePub); } catch (e) { /* invalid locator */ }
+  if (!roomOk || !pub || pub.length !== 65 || pub[0] !== 0x04) return;
+  if (typeof msg.exp === 'number' && msg.exp < Date.now() - 15000) {
+    clearTimeout(locatorTimer);
+    resetToEntry('That code has expired. Open Bridge Anywhere on your phone ' +
+      'for a fresh code, then try again.');
+    return;
+  }
+  clearTimeout(locatorTimer);
+  if (locatorTopic) { unsubscribeTopic(locatorTopic); locatorTopic = null; }
+  startPairing(msg.room.toLowerCase(), pub,
+    typeof msg.exp === 'number' ? msg.exp : 0);
+}
+
+function onPairMessage(msg) {
+  if (phase !== 'waiting') return;
+  if (msg.status === 'approved') {
+    onApproved();
+  } else if (msg.status === 'denied') {
+    endSession('Pairing denied',
+      'The phone denied this device. If that was not you, someone else ' +
+      'tried to pair — your music is safe. Pair again when ready.');
+  } else if (msg.status === 'expired') {
+    endSession('Pairing code expired',
+      'Approval timed out on the phone. Open Bridge Anywhere there for a ' +
+      'fresh code, then pair again.');
+  }
+}
+
+async function onStateEnvelope(envelope) {
+  if (!session) return;
+  const ctr = envelope.ctr;
+  /* Replay protection: counters strictly increase; drop anything at or
+     below the last authenticated counter. The counter only advances
+     after successful decryption, so forged envelopes cannot lock out
+     the real phone. */
+  if (!Number.isSafeInteger(ctr) || ctr < 0 || ctr <= session.lastRecvCtr) return;
+  if (typeof envelope.data !== 'string') return;
+  let plain;
+  try {
+    plain = await C.decryptEnvelope(session.aesKey, RECV_PREFIX, envelope);
+  } catch (e) { return; } // not for us / tampered: drop silently
+  if (!session || ctr <= session.lastRecvCtr) return;
+  session.lastRecvCtr = ctr;
+
+  if (plain.type === 'revoked') {
+    endSession('Disconnected by phone',
+      'This device was revoked on your phone, so the session keys were ' +
+      'erased here. Pair again if you want to reconnect.');
+    return;
+  }
+  if (plain.type === 'stopped') {
+    endSession('Bridge stopped',
+      'Bridge Anywhere was turned off on your phone. Turn it on there and ' +
+      'pair again to reconnect.');
+    return;
+  }
+  if (plain.type !== 'state') return;
+  /* A valid encrypted state stream proves approval even if the pair
+     message raced behind it on another topic. */
+  if (phase === 'waiting') onApproved();
+  if (phase !== 'player') return;
+  applyState(plain);
+}
+
+/* ================= Outgoing commands =================
+   Sends are serialised so publish order always matches counter order. */
+function sendCmd(cmd) {
+  if (!session || phase !== 'player') return Promise.resolve(false);
+  const run = async () => {
+    if (!session || phase !== 'player') return false;
+    if (!mqttConnected) { updateConnectionUi(); return false; }
+    const ctr = session.sendCtr++;
+    const envelope = await C.encryptEnvelope(session.aesKey, SEND_PREFIX, ctr, cmd);
+    return publishRaw(topic('cmd'), JSON.stringify(envelope));
+  };
+  sendChain = sendChain.then(run, run);
+  return sendChain;
+}
+
+/* ================= State rendering ================= */
+function repeatMode(s) {
+  /* LAN state sends a number (0 off, 1 all, 2 one); tolerate strings. */
+  const r = s ? s.repeat : 0;
+  if (r === 2 || r === 'one' || r === 'track') return 2;
+  if (r === 1 || r === 'all' || r === 'on' || r === true) return 1;
+  return 0;
+}
+
+function applyState(next) {
+  const previousOwner = state ? state.owner : null;
+  state = next;
+  stateReceivedAt = Date.now();
+  const song = next.song || null;
+  const ownerYou = next.owner === 'you';
+
+  el('contextLabel').textContent = next.context || 'MuZik';
+  el('songTitle').textContent = song ? (song.title || 'Unknown title') : 'Nothing playing';
+  el('songArtist').textContent = song ? (song.artist || '') : 'Pick a song on your phone';
+  el('songAlbum').textContent = song && song.album ? song.album : '';
+  el('artFallback').textContent = song ? initials(song.title) : 'M';
+  el('artFallback').style.background = (song && safeColor(song.colorHex)) || '#232f47';
+
+  const imgUrl = song ? safeHttpUrl(song.imageUrl) : null;
+  const img = el('artImg');
+  if (imgUrl) {
+    if (img.getAttribute('data-src') !== imgUrl) {
+      img.setAttribute('data-src', imgUrl);
+      img.src = imgUrl;
+      el('bgArt').src = imgUrl;
+    }
+    img.style.display = 'block';
+    el('bgArt').classList.add('on');
+  } else {
+    img.removeAttribute('data-src');
+    img.removeAttribute('src');
+    img.style.display = 'none';
+    el('bgArt').classList.remove('on');
+    el('bgArt').removeAttribute('src');
+  }
+
+  el('playIcon').innerHTML = next.isPlaying
+    ? '<path d="M6 5h4v14H6zM14 5h4v14h-4z"/>'
+    : '<path d="M8 5v14l11-7z"/>';
+  el('shuffleBtn').classList.toggle('active', !!next.shuffle);
+  el('shuffleBtn').setAttribute('aria-pressed', String(!!next.shuffle));
+  const rep = repeatMode(next);
+  el('repeatBtn').classList.toggle('active', rep !== 0);
+  el('repeatBtn').classList.toggle('repeatOne', rep === 2);
+  el('repeatBtn').setAttribute('aria-pressed', String(rep !== 0));
+  el('repeatBtn').title = rep === 2 ? 'Repeat one' : rep === 1 ? 'Repeat all' : 'Repeat';
+  el('likeBtn').classList.toggle('active', !!next.liked);
+  el('likeBtn').setAttribute('aria-pressed', String(!!next.liked));
+  const speed = typeof next.speed === 'number' && next.speed > 0 ? next.speed : 1;
+  el('speedBtn').textContent = (Math.round(speed * 100) / 100) + 'x';
+  el('speedBtn').classList.toggle('active', speed !== 1);
+  if (document.activeElement !== el('volumeBar') &&
+      typeof next.volume === 'number') {
+    el('volumeBar').value = Math.min(1, Math.max(0, next.volume));
+    paintRange(el('volumeBar'));
+  }
+
+  const badge = el('ownerBadge');
+  badge.classList.toggle('you', ownerYou);
+  el('ownerText').textContent = ownerYou
+    ? 'Playing on this device'
+    : next.owner === 'remote'
+      ? 'Playing on ' + (next.ownerName || 'another device')
+      : 'Playing on phone';
+
+  /* Handoff outcome / guidance */
+  if (handoffKind === 'handoff' && ownerYou) {
+    handoffPendingSince = 0; handoffKind = null;
+  }
+  if (handoffKind === 'bringBack' && !ownerYou) {
+    handoffPendingSince = 0; handoffKind = null;
+  }
+  if (next.handoffError === 'local_only') {
+    showBanner('infoBanner',
+      'This song is downloaded on your phone only, so it cannot play here. ' +
+      'Online songs can move to this device.');
+    handoffPendingSince = 0; handoffKind = null;
+  } else if (localInfo && Date.now() < localInfoUntil) {
+    showBanner('infoBanner', localInfo);
+  } else if (ownerYou) {
+    showBanner('infoBanner',
+      'Playing on this device — your phone is now the remote. ' +
+      'Control playback from either screen.');
+  } else if (next.owner === 'remote') {
+    showBanner('infoBanner',
+      'Playing on ' + (next.ownerName || 'another device') +
+      '. This screen is a remote control.');
+  } else {
+    showBanner('infoBanner', '');
+  }
+  renderErrorBanner();
+
+  const handoff = el('handoffBtn');
+  if (handoffPendingSince) {
+    handoff.textContent = handoffKind === 'bringBack'
+      ? 'Bringing back to phone…' : 'Moving playback here…';
+    handoff.disabled = true;
+  } else if (ownerYou) {
+    handoff.textContent = 'Bring back to phone';
+    handoff.disabled = false;
+  } else if (!song) {
+    handoff.textContent = 'Play on this device';
+    handoff.disabled = true;
+  } else if (song.canStream === false) {
+    handoff.textContent = 'Downloaded on phone — cannot play here';
+    handoff.disabled = true;
+  } else {
+    handoff.textContent = next.owner === 'remote'
+      ? 'Play on this device instead' : 'Play on this device';
+    handoff.disabled = false;
+  }
+
+  renderQueue(next);
+  syncAudio(next, previousOwner);
+  updateMediaSession(next);
+  updateProgress();
+  refreshConnNote();
+}
+
+function renderQueue(next) {
+  const queue = Array.isArray(next.queue) ? next.queue : [];
+  const upcoming = Array.isArray(next.upcoming) ? next.upcoming : [];
+  const usingQueue = queue.length > 0;
+  const items = usingQueue ? queue : upcoming;
+  const signature = (usingQueue ? 'q' : 'u') + items.map(
+    (s) => s.id + '@' + (s.index == null ? '' : s.index)).join(',');
+  if (signature === queueSignature) return;
+  queueSignature = signature;
+  el('queueTitle').textContent = usingQueue ? 'Up Next (queue)' : 'Up Next';
+  const list = el('queueList');
+  list.textContent = '';
+  el('queueEmpty').classList.toggle('hidden', items.length > 0);
+  items.forEach((song, i) => {
+    const row = document.createElement('button');
+    row.className = 'queueItem';
+    const url = safeHttpUrl(song.imageUrl);
+    if (url) {
+      const img = document.createElement('img');
+      img.src = url; img.alt = ''; img.loading = 'lazy';
+      row.appendChild(img);
+    } else {
+      const thumb = document.createElement('div');
+      thumb.className = 'queueThumb';
+      thumb.textContent = initials(song.title);
+      const color = safeColor(song.colorHex);
+      if (color) thumb.style.background = color;
+      row.appendChild(thumb);
+    }
+    const meta = document.createElement('div');
+    meta.className = 'queueMeta';
+    const title = document.createElement('div');
+    title.className = 'queueTitle';
+    title.textContent = song.title || 'Unknown title';
+    const artist = document.createElement('div');
+    artist.className = 'queueArtist';
+    artist.textContent = song.artist || '';
+    meta.appendChild(title); meta.appendChild(artist);
+    row.appendChild(meta);
+    const dur = document.createElement('div');
+    dur.className = 'queueDur';
+    dur.textContent = fmt(song.duration);
+    row.appendChild(dur);
+    row.addEventListener('click', () => {
+      if (usingQueue) sendCmd({ action: 'queuePlay', index: i });
+      else if (typeof song.index === 'number') {
+        sendCmd({ action: 'playIndex', index: song.index });
+      }
+    });
+    list.appendChild(row);
+  });
+}
+
+/* ---------- Progress ---------- */
+function currentPosition() {
+  if (!state) return 0;
+  if (state.owner === 'you' && loadedKey && isFinite(audio.currentTime)) {
+    return audio.currentTime;
+  }
+  if (seekOverride && Date.now() - seekOverride.at < 2500) {
+    let pos = seekOverride.pos;
+    if (state.isPlaying) pos += (Date.now() - seekOverride.at) / 1000;
+    return pos;
+  }
+  let pos = state.position || 0;
+  if (state.isPlaying) pos += (Date.now() - stateReceivedAt) / 1000;
+  return Math.min(pos, state.duration || pos);
+}
+function currentDuration() {
+  if (state && state.owner === 'you' && isFinite(audio.duration) && audio.duration > 0) {
+    return audio.duration;
+  }
+  return state ? (state.duration || 0) : 0;
+}
+function paintRange(bar) {
+  const min = parseFloat(bar.min) || 0;
+  const max = parseFloat(bar.max) || 1;
+  const pct = max > min ? ((parseFloat(bar.value) - min) / (max - min)) * 100 : 0;
+  bar.style.background = 'linear-gradient(90deg, var(--accent) ' +
+    Math.min(100, Math.max(0, pct)) + '%, var(--panel-2) ' +
+    Math.min(100, Math.max(0, pct)) + '%)';
+}
+function updateProgress() {
+  if (phase !== 'player' || !state || seeking) return;
+  const pos = currentPosition(), dur = currentDuration();
+  const bar = el('seekBar');
+  bar.max = Math.max(dur, 1);
+  bar.value = Math.min(pos, dur || pos);
+  paintRange(bar);
+  el('elapsed').textContent = fmt(pos);
+  el('remaining').textContent = '-' + fmt(Math.max(0, dur - pos));
+}
+
+/* ================= Handoff playback on this device ================= */
+function stopLocalAudio() {
+  try { audio.pause(); } catch (e) { /* nothing loaded */ }
+  audio.removeAttribute('src');
+  try { audio.load(); } catch (e) { /* nothing loaded */ }
+  loadedKey = null; loadingKey = null; loadedUrl = null;
+  lastSeekNonce = -1;
+}
+
+function syncAudio(next, previousOwner) {
+  if (next.owner !== 'you') {
+    if (previousOwner === 'you' || loadedKey || loadingKey) stopLocalAudio();
+    return;
+  }
+  if (!next.song) { if (loadedKey || loadingKey) stopLocalAudio(); return; }
+  if (typeof next.volume === 'number' &&
+      Date.now() - lastLocalVolumeAt > 1500) {
+    audio.volume = Math.min(1, Math.max(0, next.volume));
+  }
+  audio.playbackRate = next.speed > 0 ? next.speed : 1;
+  audio.loop = repeatMode(next) === 2;
+
+  const key = next.song.id + ':' + next.trackNonce;
+  const streamUrl = safeHttpUrl(next.streamUrl);
+  const streamMatches = streamUrl &&
+    (next.streamSongId == null || next.streamSongId === next.song.id);
+
+  if (loadedKey !== key && loadingKey !== key) {
+    if (streamMatches) {
+      loadTrack(next, key, streamUrl);
+    } else if (!next.handoffError) {
+      /* Owner flipped to us but the stream URL has not arrived yet. */
+      el('connNote').textContent = 'Preparing stream from your phone…';
+    }
+    return;
+  }
+  /* Same track, new URL: only reload if playback actually broke —
+     signed URLs may rotate in the state stream while audio is fine. */
+  if (loadedKey === key && streamMatches && streamUrl !== loadedUrl &&
+      (audio.error || (audio.paused && next.isPlaying && audio.readyState < 2))) {
+    loadTrack(next, key, streamUrl, audio.currentTime || next.position || 0);
+    return;
+  }
+  /* Seek performed on the phone (or another remote) re-syncs us. */
+  if (next.seekNonce !== lastSeekNonce) {
+    lastSeekNonce = next.seekNonce;
+    if (loadedKey === key && isFinite(audio.duration) && audio.duration > 0 &&
+        Math.abs(audio.currentTime - (next.position || 0)) > 1.5) {
+      audio.currentTime = Math.min(next.position || 0, audio.duration);
+    }
+  }
+  if (loadedKey === key) {
+    if (next.isPlaying && audio.paused && !audio.ended) {
+      audio.play().catch(showTapToPlay);
+    } else if (!next.isPlaying && !audio.paused) {
+      audio.pause();
+    }
+  }
+}
+
+function loadTrack(next, key, streamUrl, startAtOverride) {
+  loadingKey = key;
+  if (loadedKey !== key) { streamErrorFor = null; setLocalError(''); }
+  const startPos = startAtOverride != null ? startAtOverride : (next.position || 0);
+  const autoplay = !!next.isPlaying;
+  loadedUrl = streamUrl;
+  audio.src = streamUrl;
+  audio.load();
+  const onMeta = () => {
+    audio.removeEventListener('loadedmetadata', onMeta);
+    if (loadingKey !== key) return; // superseded by a newer track
+    if (startPos > 0 && isFinite(audio.duration) && audio.duration > 0) {
+      audio.currentTime = Math.min(startPos, Math.max(0, audio.duration - 0.5));
+    }
+    loadedKey = key;
+    loadingKey = null;
+    lastSeekNonce = state ? state.seekNonce : -1;
+    if (autoplay) audio.play().catch(showTapToPlay);
+    sendHeartbeat(true);
+  };
+  audio.addEventListener('loadedmetadata', onMeta);
+}
+
+function showTapToPlay() {
+  setLocalError('Your browser needs one tap to start audio here — press play.');
+}
+
+function reportStreamError(message) {
+  const key = state && state.song ? state.song.id + ':' + state.trackNonce : 'none';
+  if (streamErrorFor === key) return;
+  streamErrorFor = key;
+  setLocalError(message);
+  sendCmd({ action: 'error', message });
+}
+
+function sendHeartbeat(force) {
+  if (phase !== 'player' || !state || state.owner !== 'you' || !state.song) return;
+  const now = Date.now();
+  if (!force && now - lastHeartbeatAt < 500) return;
+  lastHeartbeatAt = now;
+  sendCmd({
+    action: 'heartbeat',
+    songId: state.song.id,
+    position: Math.floor(audio.currentTime || 0),
+    duration: isFinite(audio.duration) && audio.duration > 0
+      ? Math.floor(audio.duration) : Math.floor(state.duration || 0),
+    playing: !audio.paused && !audio.ended,
+  });
+}
+
+audio.addEventListener('ended', () => {
+  if (!state || state.owner !== 'you' || !state.song) return;
+  if (repeatMode(state) === 2) return; // audio.loop handles repeat-one
+  const songId = state.song.id;
+  loadedKey = null; loadedUrl = null;
+  sendCmd({ action: 'ended', songId });
+});
+audio.addEventListener('error', () => {
+  if (!state || state.owner !== 'you' || !audio.getAttribute('src')) return;
+  loadingKey = null;
+  reportStreamError('Playback on this device failed (stream error). ' +
+    'Bring it back to the phone, or press play to retry.');
+});
+audio.addEventListener('play', () => sendHeartbeat(true));
+audio.addEventListener('pause', () => sendHeartbeat(true));
+audio.addEventListener('seeked', () => sendHeartbeat(true));
+
+/* Media Session (OS media keys / lock screen) while playing here. */
+function updateMediaSession(next) {
+  if (!('mediaSession' in navigator) || !next.song) return;
+  if (mediaSongId === next.song.id + ':' + next.trackNonce) return;
+  mediaSongId = next.song.id + ':' + next.trackNonce;
+  try {
+    const art = safeHttpUrl(next.song.imageUrl);
+    navigator.mediaSession.metadata = new MediaMetadata({
+      title: next.song.title || 'MuZik',
+      artist: next.song.artist || '',
+      album: next.song.album || '',
+      artwork: art ? [{ src: art }] : [],
+    });
+    navigator.mediaSession.setActionHandler('play', () => sendCmd({ action: 'play' }));
+    navigator.mediaSession.setActionHandler('pause', () => sendCmd({ action: 'pause' }));
+    navigator.mediaSession.setActionHandler('nexttrack', () => sendCmd({ action: 'next' }));
+    navigator.mediaSession.setActionHandler('previoustrack', () => sendCmd({ action: 'prev' }));
+    navigator.mediaSession.setActionHandler('seekto', (e) => {
+      if (typeof e.seekTime === 'number') {
+        sendCmd({ action: 'seek', value: Math.floor(e.seekTime) });
+      }
+    });
+  } catch (e) { /* Media Session is best-effort */ }
+}
+
+/* ================= Controls ================= */
+el('playBtn').addEventListener('click', () => {
+  /* Autoplay-blocked local audio: one tap starts it without toggling
+     the phone's play state away from "playing". */
+  if (state && state.owner === 'you' && loadedKey && audio.paused && state.isPlaying) {
+    audio.play().catch(() => {});
+    setLocalError('');
+    return;
+  }
+  sendCmd({ action: 'toggle' });
+});
+el('nextBtn').addEventListener('click', () => sendCmd({ action: 'next' }));
+el('prevBtn').addEventListener('click', () => sendCmd({ action: 'prev' }));
+el('shuffleBtn').addEventListener('click', () => sendCmd({ action: 'shuffle' }));
+el('repeatBtn').addEventListener('click', () => sendCmd({ action: 'repeat' }));
+el('likeBtn').addEventListener('click', () => sendCmd({ action: 'like' }));
+el('speedBtn').addEventListener('click', () => {
+  const speeds = [1, 1.25, 1.5, 2, 0.75];
+  const current = state && state.speed > 0 ? state.speed : 1;
+  const idx = speeds.indexOf(current);
+  sendCmd({ action: 'speed', value: speeds[(idx + 1) % speeds.length] });
+});
+
+const seekBar = el('seekBar');
+seekBar.addEventListener('input', () => {
+  seeking = true;
+  paintRange(seekBar);
+  el('elapsed').textContent = fmt(parseFloat(seekBar.value));
+  el('remaining').textContent =
+    '-' + fmt(Math.max(0, currentDuration() - parseFloat(seekBar.value)));
+});
+seekBar.addEventListener('change', () => {
+  const target = Math.floor(parseFloat(seekBar.value));
+  seeking = false;
+  seekOverride = { pos: target, at: Date.now() };
+  if (state && state.owner === 'you' && loadedKey) {
+    try { audio.currentTime = target; } catch (e) { /* not seekable yet */ }
+    lastSeekNonce = state.seekNonce; // our own seek must not re-sync us
+  }
+  sendCmd({ action: 'seek', value: target });
+});
+
+el('volumeBar').addEventListener('input', (e) => {
+  const value = parseFloat(e.target.value);
+  lastLocalVolumeAt = Date.now();
+  paintRange(e.target);
+  if (state && state.owner === 'you') audio.volume = value;
+  if (value > 0) lastVolume = value;
+  clearTimeout(volumeTimer);
+  volumeTimer = setTimeout(() => sendCmd({ action: 'volume', value }), 250);
+});
+el('volumeBtn').addEventListener('click', () => {
+  lastLocalVolumeAt = Date.now();
+  const current = parseFloat(el('volumeBar').value);
+  const value = current > 0 ? 0 : (lastVolume || 0.8);
+  el('volumeBar').value = value;
+  paintRange(el('volumeBar'));
+  if (state && state.owner === 'you') audio.volume = value;
+  sendCmd({ action: 'volume', value });
+});
+
+el('handoffBtn').addEventListener('click', () => {
+  if (!state || handoffPendingSince) return;
+  setLocalInfo('');
+  if (state.owner === 'you') {
+    const position = Math.floor(audio.currentTime || state.position || 0);
+    const playing = !audio.paused && !audio.ended;
+    handoffKind = 'bringBack';
+    handoffPendingSince = Date.now();
+    /* Pause locally at once so both devices never play together; if the
+       command is lost, the next state (still owner=you, playing)
+       resumes us automatically. */
+    audio.pause();
+    sendCmd({ action: 'bringBack', position, playing });
+  } else {
+    handoffKind = 'handoff';
+    handoffPendingSince = Date.now();
+    sendCmd({ action: 'handoff' });
+  }
+  if (state) applyState(state); // refresh button label/disabled state
+});
+
+el('disconnectBtn').addEventListener('click', () => {
+  endSession('Disconnected',
+    'This device disconnected and erased its session keys. Pair again ' +
+    'from the code or QR on your phone to reconnect.');
+});
+
+/* ================= Watchdogs / ticking ================= */
+setInterval(updateProgress, 250);
+setInterval(() => {
+  if (phase === 'waiting') {
+    const left = Math.max(0, pairingExpiresAt - Date.now());
+    el('waitCountdown').textContent = left > 0
+      ? 'Code expires in ' + fmt(left / 1000)
+      : '';
+  }
+  if (phase !== 'player') return;
+  refreshConnNote();
+  if (handoffPendingSince && Date.now() - handoffPendingSince > 15000) {
+    const kind = handoffKind;
+    handoffPendingSince = 0; handoffKind = null;
+    setLocalInfo(kind === 'bringBack'
+      ? 'The phone did not confirm bringing playback back. Check MuZik is ' +
+        'open and online, then try again.'
+      : 'The phone did not confirm moving playback here. Check MuZik is ' +
+        'open and online, then try again.');
+    if (state) applyState(state);
+  }
+  if (session && session.approvedAt &&
+      Date.now() - session.approvedAt > SESSION_TTL_MS) {
+    endSession('Session expired',
+      'This 12-hour session ended and its keys were erased. Pair again ' +
+      'to keep controlling your phone.');
+  }
+}, 1000);
+
+/* ================= Entry points ================= */
+el('codeBtn').addEventListener('click', () => {
+  const code = el('codeInput').value.replace(/\D/g, '');
+  if (code.length !== 6) {
+    showPairError('Type the 6-digit code shown on your phone.');
+    el('codeInput').focus();
+    return;
+  }
+  startCodePairing(code);
+});
+el('codeInput').addEventListener('input', (e) => {
+  e.target.value = e.target.value.replace(/\D/g, '').slice(0, 6);
+});
+el('codeInput').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') el('codeBtn').click();
+});
+el('waitCancelBtn').addEventListener('click', () => resetToEntry(''));
+el('endedRetryBtn').addEventListener('click', () => {
+  resetToEntry('');
+  el('codeInput').focus();
+});
+
+/* QR/link entry: #r=<room>&k=<b64url phonePub>&c=<code>
+   The fragment never reaches a server; clear it from the address bar
+   and history immediately, before doing anything else with it. */
+(function initFromFragment() {
+  const hash = location.hash || '';
+  if (hash.length <= 1) return;
+  const params = new URLSearchParams(hash.slice(1));
+  const fragRoom = params.get('r');
+  const fragKey = params.get('k');
+  const fragCode = params.get('c');
+  history.replaceState(null, '', location.pathname + location.search);
+  if (!fragRoom && !fragKey) return;
+  if (!window.isSecureContext || !crypto.subtle) {
+    showPairError('Secure pairing needs a secure (HTTPS) page in a modern ' +
+      'browser. Open the link from your phone instead.');
+    return;
+  }
+  let pub = null;
+  try { pub = fragKey ? C.b64urlDecode(fragKey) : null; } catch (e) { /* bad QR */ }
+  if (!fragRoom || !/^[0-9a-fA-F]{32}$/.test(fragRoom) ||
+      !pub || pub.length !== 65 || pub[0] !== 0x04) {
+    /* Fall back to the code if the link carried a usable one. */
+    if (fragCode && /^\d{6}$/.test(fragCode)) {
+      el('codeInput').value = fragCode;
+      startCodePairing(fragCode);
+    } else {
+      showPairError('That QR code could not be read. Scan the fresh code ' +
+        'on your phone, or type its 6-digit code.');
+    }
+    return;
+  }
+  brokerIdx = 0; mqttEverConnected = false; offlineSince = 0;
+  startPairing(fragRoom.toLowerCase(), pub, 0);
+})();
+</script>
+</body>
+</html>

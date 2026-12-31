@@ -16,6 +16,7 @@ import android.support.v4.media.session.MediaSessionCompat
 import android.support.v4.media.session.PlaybackStateCompat
 import androidx.core.app.NotificationCompat
 import com.example.MainActivity
+import com.example.bridge.BridgeAnywhereManager
 import com.example.bridge.BridgeManager
 import com.example.data.MusicPlayerManager
 import com.example.data.PlaybackStatus
@@ -105,7 +106,7 @@ class MusicService : Service() {
 
         // Nothing loaded (e.g. after close, or a sticky restart with no
         // session): don't sit in the foreground with an empty notification.
-        if (!BridgeManager.isRunning.value &&
+        if (!bridgeRunning() &&
             (MusicPlayerManager.getActiveSong() == null ||
                 !MusicPlayerManager.isPlayerActive.value)
         ) {
@@ -132,12 +133,15 @@ class MusicService : Service() {
     override fun onTaskRemoved(rootIntent: Intent?) {
         // Swiping the app away must not kill music that is playing; if it is
         // paused there is nothing to keep alive.
-        if (!MusicPlayerManager.isPlaying.value && !BridgeManager.isRunning.value) {
+        if (!MusicPlayerManager.isPlaying.value && !bridgeRunning()) {
             stopForegroundCompat()
             stopSelf()
         }
         super.onTaskRemoved(rootIntent)
     }
+
+    private fun bridgeRunning(): Boolean =
+        BridgeManager.isRunning.value || BridgeAnywhereManager.isRunning.value
 
     override fun onDestroy() {
         scope.cancel()
@@ -313,13 +317,13 @@ class MusicService : Service() {
                             (activeSong?.artist ?: "")
                     isBuffering -> "Buffering… · ${activeSong?.artist ?: ""}"
                     activeSong != null -> activeSong.artist
-                    BridgeManager.isRunning.value ->
+                    bridgeRunning() ->
                         "Bridge on · ${BridgeManager.devices.value.size} device(s) paired"
                     else -> "Ready to play"
                 }
             )
             .setSubText(
-                if (BridgeManager.isRunning.value) {
+                if (bridgeRunning()) {
                     "MuZik Bridge · encrypted session"
                 } else {
                     "MuZik · Great Sage Audio"
@@ -327,7 +331,7 @@ class MusicService : Service() {
             )
             .setContentIntent(pendingActivityIntent)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .setOngoing(isPlaying || isBuffering || BridgeManager.isRunning.value)
+            .setOngoing(isPlaying || isBuffering || bridgeRunning())
             .setOnlyAlertOnce(true)
             .setShowWhen(false)
             .addAction(
