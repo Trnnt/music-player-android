@@ -403,6 +403,7 @@ fun PlayerNowPlaying(
     // swipe, so the next song's cover sat half off-screen with a black bar.
     val artworkOffset = remember { Animatable(0f) }
     var artworkDragY by remember { mutableFloatStateOf(0f) }
+    var seekIndicator by remember { mutableStateOf<String?>(null) }
     val gestureScope = rememberCoroutineScope()
     LaunchedEffect(song.id) {
         // Reset ALL transient gesture/seek state on track change so no
@@ -412,7 +413,6 @@ fun PlayerNowPlaying(
         isSeeking = false
         seekIndicator = null
     }
-    var seekIndicator by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(seekIndicator) {
         if (seekIndicator != null) {
             delay(750)
