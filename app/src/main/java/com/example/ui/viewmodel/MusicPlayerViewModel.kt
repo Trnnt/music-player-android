@@ -202,9 +202,9 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
     private var searchJob: Job? = null
 
     init {
-        // Initialize Music Player Manager with Context
-        MusicPlayerManager.initialize(application)
-        initializeFirebase(application)
+        // Startup must never crash the app: each step isolated (v1.8.3 crash fix)
+        try { MusicPlayerManager.initialize(application) } catch (t: Throwable) { Log.e("MusicPlayerVM","Player init failed",t) }
+        try { initializeFirebase(application) } catch (t: Throwable) { Log.e("Firebase","Init failed, guest mode",t); _isFirebaseEnabled.value=false }
         
         // Restore login session from private preferences if not already restored by Firebase Auth
         if (_userEmail.value == null) {
@@ -214,9 +214,9 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
             }
         }
         
-        checkAndLoadSongs(application)
-        fetchGeminiMoodSuggestions()
-        fetchTrending()
+        try { checkAndLoadSongs(application) } catch (t: Throwable) { Log.e("MusicPlayerVM","Load songs failed",t) }
+        try { fetchGeminiMoodSuggestions() } catch (t: Throwable) { Log.e("MusicPlayerVM","Mood failed",t) }
+        try { fetchTrending() } catch (t: Throwable) { Log.e("MusicPlayerVM","Trending failed",t) }
 
         // Observe search query to fetch matching streams from online music API
         viewModelScope.launch {
@@ -562,17 +562,17 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
         val appId = try { BuildConfig.FIREBASE_APPLICATION_ID } catch (e: Throwable) { null }
         val dbUrl = try { BuildConfig.FIREBASE_DATABASE_URL } catch (e: Throwable) { null }
 
-        if (!apiKey.isNullOrEmpty() &&
-            apiKey != "AIzaSyDummyKeyValueHereForCompilation" &&
-            !projectId.isNullOrEmpty() &&
-            projectId != "music-player-default-id"
-        ) {
+        val configValid = !apiKey.isNullOrBlank() && apiKey.startsWith("AIza") && apiKey.length > 20 &&
+            !projectId.isNullOrBlank() && projectId.matches(Regex("[a-z0-9-]+")) &&
+            !appId.isNullOrBlank() && appId.contains(":android:") &&
+            !dbUrl.isNullOrBlank() && dbUrl.startsWith("https://")
+        if (configValid) {
             try {
                 val options = FirebaseOptions.Builder()
                     .setApiKey(apiKey)
                     .setProjectId(projectId)
-                    .setApplicationId(appId ?: "")
-                    .setDatabaseUrl(dbUrl ?: "")
+                    .setApplicationId(appId!!)
+                    .setDatabaseUrl(dbUrl!!)
                     .build()
 
                 firebaseApp = try {
@@ -598,20 +598,20 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
                 _firebaseStatus.value = if (firebaseAuth != null) "Connected to Live Firebase Cloud" else "Firebase Offline Fallback"
                 
                 // Track current user
-                firebaseAuth?.currentUser?.let { user ->
+                try { firebaseAuth?.currentUser?.let { user ->
                     _userEmail.value = user.email
                     _userName.value = user.displayName
                     upsertUserDoc(user.uid, user.displayName ?: "", user.email ?: "", isNew = false)
                     restoreUserState(user.uid)
-                }
+                } } catch (t: Throwable) { Log.e("Firebase","Session restore failed",t) }
             } catch (e: Throwable) {
                 Log.e("Firebase", "Programmatic init failed, switching to offline fallback", e)
                 _isFirebaseEnabled.value = false
-                _firebaseStatus.value = "Firebase Offline Mock Fallback"
+                _firebaseStatus.value = "Accounts unavailable right now - guest mode works fully"
             }
         } else {
             _isFirebaseEnabled.value = false
-            _firebaseStatus.value = "Configure credentials in the Secrets Panel to connect to Firebase Live"
+            _firebaseStatus.value = "Accounts unavailable right now - guest mode works fully"
         }
     }
 

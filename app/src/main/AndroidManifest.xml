@@ -27,6 +27,14 @@
         android:usesCleartextTraffic="true"
         android:theme="@style/Theme.MyApplication">
 
+        <!-- Manual Firebase init only: auto-init provider can crash before app code without google-services.json -->
+        <provider
+            android:name="com.google.firebase.provider.FirebaseInitProvider"
+            android:authorities="${applicationId}.firebaseinitprovider"
+            android:exported="false"
+            android:initOrder="100"
+            tools:node="remove" />
+
         <service
             android:name="com.example.service.MusicService"
             android:enabled="true"
