@@ -707,6 +707,8 @@ fun MainScreen(
                                     trendingSongs = trendingSongs,
                                     isTrendingLoading = isTrendingLoading,
                                     onRefreshTrending = { viewModel.fetchTrending() },
+                                    isLoggedIn = userEmail != null,
+                                    onOpenLogin = { showFirebaseConfig = true },
                                     likedSongs = likedSongs,
                                     playlists = playlists,
                                     moodGreeting = moodGreeting,

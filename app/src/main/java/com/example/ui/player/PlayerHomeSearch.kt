@@ -95,6 +95,8 @@ fun PlayerHomeScreen(
     onGrantPermission: () -> Unit,
     bridgeStatus: String = "Off",
     onOpenBridge: () -> Unit = {},
+    isLoggedIn: Boolean = false,
+    onOpenLogin: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val theme = LocalPlayerTheme.current
@@ -159,6 +161,22 @@ fun PlayerHomeScreen(
 
         // Bridge Anywhere entry on Home — MuZik's differentiator must
         // not be buried in Profile/Sage Tools (Phase 3).
+        if (!isLoggedIn) {
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+                        .clip(RoundedCornerShape(16.dp)).background(theme.surface)
+                        .clickable { onOpenLogin() }.padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Login / Register", color = theme.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                        Text("Sync likes & playlists. Guest mode works without account.", color = theme.textSecondary, fontSize = 12.sp)
+                    }
+                    Text("Sign in", color = theme.primary, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                }
+            }
+        }
         item {
             Row(
                 modifier = Modifier

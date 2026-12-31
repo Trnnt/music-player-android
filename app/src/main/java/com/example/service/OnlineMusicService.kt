@@ -71,7 +71,8 @@ object OnlineMusicService {
                 }
             }
             
-            return@withContext combined
+            if (combined.isNotEmpty()) return@withContext combined
+            return@withContext searchViaAutocomplete(query)
         } catch (e: Exception) {
             Log.e(TAG, "Exception during combined search: ${e.message}", e)
             return@withContext emptyList()
@@ -185,6 +186,61 @@ object OnlineMusicService {
             Log.e(TAG, "Exception during single query search ($query): ${e.message}", e)
             return@withContext emptyList()
         }
+    }
+
+
+    // Fallback (v1.8.5): search.getResults now returns total=0 for many
+    // clients/regions while autocomplete + webapi.get still work live.
+    // Resolve albums/playlists from autocomplete into real song lists.
+    private suspend fun searchViaAutocomplete(query: String): List<Song> = withContext(Dispatchers.IO) {
+        try {
+            val enc = URLEncoder.encode(query, "UTF-8")
+            val req = Request.Builder()
+                .url("https://www.jiosaavn.com/api.php?__call=autocomplete.get&_format=json&_marker=0&ctx=web6dot0&query=$enc")
+                .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36")
+                .get().build()
+            val tokens = mutableListOf<Pair<String,String>>()
+            client.newCall(req).execute().use { r ->
+                if (!r.isSuccessful) return@withContext emptyList()
+                val json = JSONObject(r.body?.string() ?: return@withContext emptyList())
+                for ((key,type) in listOf("albums" to "album", "playlists" to "playlist")) {
+                    val data = json.optJSONObject(key)?.optJSONArray("data") ?: continue
+                    for (i in 0 until minOf(data.length(), 3)) {
+                        val perma = data.getJSONObject(i).optString("url","")
+                        val token = perma.trimEnd('/').substringAfterLast('/')
+                        if (token.isNotBlank()) tokens.add(token to type)
+                    }
+                }
+            }
+            val out = mutableListOf<Song>(); val seen = mutableSetOf<String>()
+            for ((token,type) in tokens) {
+                val req2 = Request.Builder()
+                    .url("https://www.jiosaavn.com/api.php?__call=webapi.get&token=$token&type=$type&p=1&n=20&_format=json&_marker=0&api_version=4&ctx=web6dot0")
+                    .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36")
+                    .get().build()
+                client.newCall(req2).execute().use { r ->
+                    if (!r.isSuccessful) return@use
+                    val list = JSONObject(r.body?.string() ?: return@use).optJSONArray("list") ?: return@use
+                    for (i in 0 until list.length()) {
+                        val item = list.getJSONObject(i)
+                        val more = item.optJSONObject("more_info") ?: continue
+                        val encUrl = more.optString("encrypted_media_url","")
+                        if (encUrl.isBlank() || !seen.add(encUrl)) continue
+                        val title = item.optString("title","Unknown").replace("&quot;","\"").replace("&amp;","&")
+                        val artist = more.optString("music","").ifBlank { item.optString("subtitle","").split("-").first().trim() }
+                        out.add(Song(id = Math.abs(item.optString("id",title).hashCode()), title = title,
+                            artist = artist.ifBlank { "Unknown Artist" },
+                            colorHex = beautifulColors[Math.abs(title.hashCode()) % beautifulColors.size],
+                            contentUri = "jiosaavn://$encUrl",
+                            duration = more.optString("duration","169").toIntOrNull() ?: 169,
+                            imageUrl = item.optString("image","").replace("150x150","500x500"),
+                            album = more.optString("album","")))
+                    }
+                }
+                if (out.size >= 20) break
+            }
+            out
+        } catch (e: Exception) { Log.e(TAG, "Autocomplete fallback failed", e); emptyList() }
     }
 
     // ------------------------------------------------------------------
