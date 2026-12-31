@@ -1,8 +1,17 @@
-# MuZik Accounts — Firebase Setup (user, one time, ~10 minutes)
+# MuZik Accounts — Firebase Setup
 
-Code is ready in v1.8. Live login needs YOUR Firebase console steps —
-until then the app honestly shows "Accounts not set up yet" and guest mode
-works fully. No fake login.
+## Live status (2026-12-31, v1.8.2)
+Firebase is **live**: project `my-awsome-project-2232` (reused old musicapp
+project, display name renamed to **MuZik** — account hit project-creation
+limit). Email/Password Auth enabled. Firestore in **asia-south2** (Delhi)
+with `docs/firestore.rules` published. Realtime Database in
+**asia-southeast1** with per-user rules (`users/{uid}` own-data only).
+Android app `com.nishantkumar.muzik` registered. Config values are in
+GitHub Secrets (`FIREBASE_API_KEY`, `FIREBASE_PROJECT_ID`,
+`FIREBASE_APPLICATION_ID`, `FIREBASE_DATABASE_URL`) and injected by CI —
+never commit them or `google-services.json` values beyond app identifiers.
+
+Original one-time steps kept below for reference.
 
 ## Steps
 1. console.firebase.google.com → your existing MuZik project (or create one).
