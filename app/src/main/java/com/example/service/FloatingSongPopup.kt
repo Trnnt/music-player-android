@@ -138,9 +138,8 @@ object FloatingSongPopup {
         fun dp(value: Int) = (value * density).toInt()
 
         val root = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(10), dp(10), dp(18), dp(10))
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(10), dp(10), dp(10), dp(8))
             background = GradientDrawable().apply {
                 cornerRadius = dp(28).toFloat()
                 setColor(0xF21C1C1E.toInt())
@@ -168,8 +167,7 @@ object FloatingSongPopup {
         val texts = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
             ).apply { leftMargin = dp(12) }
         }
         val title = TextView(context).apply {
@@ -179,7 +177,6 @@ object FloatingSongPopup {
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END
-            maxWidth = dp(220)
         }
         val artist = TextView(context).apply {
             tag = "artist"
@@ -187,22 +184,71 @@ object FloatingSongPopup {
             textSize = 13f
             maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END
-            maxWidth = dp(220)
         }
         texts.addView(title)
         texts.addView(artist)
-        val eq = TextView(context).apply {
-            text = "♫"
-            setTextColor(0xFF1ED760.toInt())
-            textSize = 18f
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { leftMargin = dp(12) }
+        fun controlButton(tagName: String, glyph: String, desc: String): TextView =
+            TextView(context).apply {
+                tag = tagName
+                text = glyph
+                contentDescription = desc
+                setTextColor(0xFFFFFFFF.toInt())
+                textSize = 19f
+                gravity = Gravity.CENTER
+                layoutParams = LinearLayout.LayoutParams(dp(44), dp(44))
+            }
+        val playPause = controlButton("playPause", "❚❚", "Pause")
+        val next = controlButton("next", "⏭", "Next song")
+        playPause.setOnClickListener {
+            com.example.data.MusicPlayerManager.togglePlay()
+            playPause.text =
+                if (com.example.data.MusicPlayerManager.isPlaying.value) "❚❚" else "▶"
+            scheduleDismiss()
         }
-        root.addView(artwork)
-        root.addView(texts)
-        root.addView(eq)
+        next.setOnClickListener {
+            com.example.data.MusicPlayerManager.playNextSong()
+            scheduleDismiss()
+        }
+        val row = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        row.addView(artwork)
+        row.addView(texts)
+        row.addView(playPause)
+        row.addView(next)
+        root.addView(row)
+        // Progress hint: thin bar that fills over the show window.
+        val progressTrack = android.widget.FrameLayout(context).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(3)
+            ).apply { topMargin = dp(8); leftMargin = dp(4); rightMargin = dp(4) }
+            background = GradientDrawable().apply {
+                cornerRadius = dp(2).toFloat(); setColor(0x33FFFFFF)
+            }
+        }
+        val progressFill = View(context).apply {
+            tag = "progressFill"
+            layoutParams = android.widget.FrameLayout.LayoutParams(0, dp(3))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(2).toFloat(); setColor(0xFF1ED760.toInt())
+            }
+        }
+        progressTrack.addView(progressFill)
+        root.addView(progressTrack)
+        root.post {
+            val width = progressTrack.width
+            if (width > 0) {
+                val anim = android.animation.ValueAnimator.ofInt(0, width)
+                anim.duration = SHOW_MS
+                anim.addUpdateListener { a ->
+                    val lp = progressFill.layoutParams
+                    lp.width = a.animatedValue as Int
+                    progressFill.layoutParams = lp
+                }
+                anim.start()
+            }
+        }
         bindSong(root, song)
 
         var downX = 0f
@@ -232,7 +278,9 @@ object FloatingSongPopup {
             WindowManager.LayoutParams.TYPE_PHONE
         }
         val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
+            // Adapt within screen: full width minus margins, long titles
+            // ellipsize inside instead of overflowing the pill.
+            context.resources.displayMetrics.widthPixels - dp(32),
             WindowManager.LayoutParams.WRAP_CONTENT,
             type,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
@@ -261,6 +309,8 @@ object FloatingSongPopup {
     }
 
     private fun bindSong(root: View, song: Song) {
+        (root.findViewWithTag<TextView>("playPause"))?.text =
+            if (com.example.data.MusicPlayerManager.isPlaying.value) "❚❚" else "▶"
         (root.findViewWithTag<TextView>("title"))?.text = song.title
         (root.findViewWithTag<TextView>("artist"))?.text = song.artist
         val artwork = root.findViewWithTag<ImageView>("artwork") ?: return
@@ -269,6 +319,16 @@ object FloatingSongPopup {
         if (url.isNullOrBlank()) return
         Thread {
             try {
+                if (url.startsWith("content://")) {
+                    val ctx = currentView?.context ?: return@Thread
+                    ctx.contentResolver.openInputStream(Uri.parse(url))?.use { input ->
+                        val bitmap = BitmapFactory.decodeStream(input)
+                        if (bitmap != null) handler.post {
+                            if (currentSongId == song.id) artwork.setImageBitmap(bitmap)
+                        }
+                    }
+                    return@Thread
+                }
                 val connection = URL(url).openConnection() as HttpURLConnection
                 connection.connectTimeout = 4000
                 connection.readTimeout = 4000

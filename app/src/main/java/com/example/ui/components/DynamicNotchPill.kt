@@ -4,6 +4,16 @@ import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.unit.IntOffset
+import kotlin.math.roundToInt
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -73,7 +83,12 @@ fun DynamicNotchPill(
     isPlaying: Boolean,
     isVisible: Boolean,
     modifier: Modifier = Modifier,
-    onTap: () -> Unit = {}
+    currentTimeSec: Int = 0,
+    totalDurationSec: Int = 0,
+    onTap: () -> Unit = {},
+    onTogglePlay: () -> Unit = {},
+    onNext: () -> Unit = {},
+    onDismiss: () -> Unit = {}
 ) {
     AnimatedVisibility(
         visible = isVisible && activeSong != null,
@@ -85,100 +100,102 @@ fun DynamicNotchPill(
             targetOffsetY = { -it },
             animationSpec = tween(durationMillis = 300, easing = FastOutLinearInEasing)
         ) + fadeOut(animationSpec = tween(durationMillis = 300)),
-        modifier = modifier
+        modifier = modifier.statusBarsPadding()
     ) {
         if (activeSong != null) {
-            Box(
+            var dragX by remember(activeSong.id) { mutableFloatStateOf(0f) }
+            val progress = if (totalDurationSec > 0) {
+                (currentTimeSec.toFloat() / totalDurationSec.toFloat()).coerceIn(0f, 1f)
+            } else 0f
+            Column(
                 modifier = Modifier
-                    .padding(horizontal = 24.dp, vertical = 6.dp)
-                    .widthIn(max = 280.dp)
-                    .wrapContentWidth()
-                    .height(40.dp)
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(Color(0xFF000000))
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+                    .offset { IntOffset(dragX.roundToInt(), 0) }
+                    .widthIn(max = 360.dp)
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(26.dp))
+                    .background(Color(0xF216181A))
+                    .pointerInput(activeSong.id) {
+                        detectHorizontalDragGestures(
+                            onDragEnd = {
+                                if (kotlin.math.abs(dragX) > 90f) onDismiss()
+                                dragX = 0f
+                            },
+                            onHorizontalDrag = { change, amount ->
+                                change.consume(); dragX += amount
+                            }
+                        )
+                    }
                     .clickable { onTap() }
-                    .padding(horizontal = 12.dp),
-                contentAlignment = Alignment.CenterStart
+                    .padding(start = 8.dp, end = 4.dp, top = 8.dp, bottom = 8.dp)
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.wrapContentWidth()
-                ) {
-                    // Album Art Thumbnail (26x26dp for perfect proportions)
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(
-                        modifier = Modifier
-                            .size(26.dp)
-                            .clip(RoundedCornerShape(6.dp))
+                        modifier = Modifier.size(40.dp)
+                            .clip(RoundedCornerShape(10.dp))
                             .background(
                                 try {
                                     Color(android.graphics.Color.parseColor(activeSong.colorHex))
-                                } catch (e: Exception) {
-                                    Color.DarkGray
-                                }
+                                } catch (e: Exception) { Color.DarkGray }
                             ),
                         contentAlignment = Alignment.Center
                     ) {
                         if (!activeSong.imageUrl.isNullOrEmpty()) {
                             ArtworkImage(
                                 url = activeSong.imageUrl,
-                                contentDescription = "Pill Cover Art",
+                                contentDescription = "Pill cover art",
                                 modifier = Modifier.fillMaxSize(),
                                 contentScale = ContentScale.Crop
                             )
                         } else {
-                            val words = activeSong.title.trim().split("\\s+".toRegex())
-                            val initials = when {
-                                words.isEmpty() -> ""
-                                words.size == 1 -> words[0].take(1).uppercase()
-                                else -> (words[0].take(1) + words[1].take(1)).uppercase()
-                            }
                             Text(
-                                text = initials,
-                                color = Color.White,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
-                                fontFamily = FontFamily.SansSerif
+                                text = com.example.data.ArtworkPolicy.initialsFor(activeSong.title),
+                                color = Color.White, fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold
                             )
                         }
                     }
-
-                    Spacer(modifier = Modifier.width(10.dp))
-
-                    // Column: Title (white, bold) + Artist (grey) - takes up exactly the rest of the layout elegantly
-                    Column(
-                        modifier = Modifier
-                            .weight(1f, fill = false)
-                            .padding(end = 6.dp),
-                        verticalArrangement = Arrangement.Center
-                    ) {
+                    Spacer(Modifier.width(10.dp))
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = activeSong.title,
-                            color = Color.White,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            fontFamily = FontFamily.SansSerif,
-                            maxLines = 1,
+                            activeSong.title, color = Color.White, fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold, maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        Spacer(modifier = Modifier.height(1.dp))
                         Text(
-                            text = activeSong.artist,
-                            color = Color(0xFFC0C0C5), // Slightly brighter grey for readability
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Medium,
-                            fontFamily = FontFamily.SansSerif,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            activeSong.artist, color = Color(0xFFC7CBC8),
+                            fontSize = 12.sp, fontWeight = FontWeight.Medium,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis
                         )
                     }
-
-                    Spacer(modifier = Modifier.width(10.dp))
-
-                    // Animated Music Wave Loader inside the row
-                    MiniMusicWaveLoader(
-                        isPlaying = isPlaying,
-                        tint = Color(0xFF00FF66)
-                    )
+                    MiniMusicWaveLoader(isPlaying = isPlaying, tint = Color(0xFF1ED760))
+                    IconButton(onClick = onTogglePlay, modifier = Modifier.size(44.dp)) {
+                        Icon(
+                            if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                            contentDescription = if (isPlaying) "Pause" else "Play",
+                            tint = Color.White
+                        )
+                    }
+                    IconButton(onClick = onNext, modifier = Modifier.size(44.dp)) {
+                        Icon(
+                            Icons.Filled.SkipNext, contentDescription = "Next song",
+                            tint = Color.White
+                        )
+                    }
+                }
+                if (totalDurationSec > 0) {
+                    Spacer(Modifier.height(7.dp))
+                    Box(
+                        modifier = Modifier.fillMaxWidth().height(3.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(Color.White.copy(alpha = 0.18f))
+                    ) {
+                        Box(
+                            modifier = Modifier.fillMaxWidth(progress).fillMaxHeight()
+                                .clip(RoundedCornerShape(2.dp))
+                                .background(Color(0xFF1ED760))
+                        )
+                    }
                 }
             }
         }

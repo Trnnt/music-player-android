@@ -325,7 +325,7 @@ fun PlayerLibraryScreen(
                     LibraryRow(
                         title = artist,
                         subtitle = buildString {
-                            append(kindLabel)
+                            append("Artist")
                             val count = songs.count { it.artist == artist }
                             if (count > 0) append(" · $count songs")
                             if (followedArtists.contains(artist)) append(" · Following")
@@ -775,7 +775,7 @@ fun PlayerArtistScreen(
                     Spacer(Modifier.height(4.dp))
                     Text(
                         buildString {
-                            append("Artist")
+                            append(kindLabel)
                             if (allSongs.isNotEmpty()) {
                                 append(" · ${allSongs.size} songs in MuZik")
                             }

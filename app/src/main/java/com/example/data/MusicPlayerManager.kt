@@ -519,6 +519,11 @@ object MusicPlayerManager {
         }
     }
 
+    fun dismissPill() {
+        pillDismissJob?.cancel()
+        _inAppPillVisible.value = false
+    }
+
     fun triggerPlaybackPill(song: Song) {
         _currentPillSong.value = song
         pillDismissJob?.cancel()

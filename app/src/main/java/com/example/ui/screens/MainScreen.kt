@@ -1050,7 +1050,12 @@ fun MainScreen(
                     activeSong = currentPillSong,
                     isPlaying = isPlaying,
                     isVisible = inAppPillVisible && !showNowPlaying,
+                    currentTimeSec = currentTime,
+                    totalDurationSec = totalDuration,
                     onTap = { openNowPlaying() },
+                    onTogglePlay = { viewModel.togglePlay() },
+                    onNext = { viewModel.playNextSong() },
+                    onDismiss = { com.example.data.MusicPlayerManager.dismissPill() },
                     modifier = Modifier.align(Alignment.TopCenter)
                 )
 
