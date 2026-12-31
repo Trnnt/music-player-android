@@ -97,3 +97,24 @@ object PlaybackGate {
         remoteOwner: Boolean
     ): Boolean = isCurrent(captured, current) && wantsPlaying && !remoteOwner
 }
+
+
+/** v1.7.1: stream-URL cache freshness + seek-position gating (pure, tested). */
+object InstantSwitchPolicy {
+    const val URL_CACHE_TTL_MS = 5 * 60 * 1000L
+    fun isUrlFresh(cachedAtMs: Long, nowMs: Long): Boolean =
+        nowMs - cachedAtMs in 0 until URL_CACHE_TTL_MS
+
+    /**
+     * While a seek is in flight the 500ms ticker must not overwrite the
+     * target with the player's old position (that read as sound/UI delay).
+     * Accept ticker position once it lands near the target or after timeout.
+     */
+    fun acceptTickerPosition(
+        seekTargetSec: Int?, seekStartedAtMs: Long, tickerPosSec: Int, nowMs: Long
+    ): Boolean {
+        if (seekTargetSec == null) return true
+        if (kotlin.math.abs(tickerPosSec - seekTargetSec) <= 1) return true
+        return nowMs - seekStartedAtMs > 2_000L
+    }
+}

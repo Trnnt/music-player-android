@@ -29,6 +29,11 @@ object MusicPlayerManager {
      */
     private var playbackGeneration = 0
 
+    // v1.7.1 instant seek: while a seek is in flight, the 500ms ticker
+    // must not overwrite the target with the old position.
+    @Volatile private var seekTargetSec: Int? = null
+    @Volatile private var seekStartedAtMs: Long = 0L
+
     private fun stopAndRelease(mp: MediaPlayer?) {
         if (mp == null) return
         try { if (mp.isPlaying) mp.stop() } catch (e: Throwable) {}
@@ -617,7 +622,16 @@ object MusicPlayerManager {
                     try {
                         val posSec = mp.currentPosition / 1000
                         val durSec = _totalDuration.value
-                        _currentTime.value = posSec
+                        if (InstantSwitchPolicy.acceptTickerPosition(
+                                seekTargetSec, seekStartedAtMs, posSec,
+                                System.currentTimeMillis()
+                            )
+                        ) {
+                            _currentTime.value = posSec
+                            if (seekTargetSec != null &&
+                                kotlin.math.abs(posSec - (seekTargetSec ?: posSec)) <= 1
+                            ) seekTargetSec = null
+                        }
                         if (_playbackStatus.value == PlaybackStatus.BUFFERING) {
                             _playbackStatus.value = PlaybackStatus.PLAYING
                         }
@@ -857,6 +871,16 @@ object MusicPlayerManager {
             return
         }
 
+        // v1.7.1: manual switch silences the old song IMMEDIATELY, before
+        // any pill/service/habit work — no previous-song tail on tap.
+        // Auto (natural-end) transitions keep the crossfade.
+        if (!isAuto) {
+            killFadingPlayer()
+            stopAndRelease(mediaPlayer)
+            mediaPlayer = null
+            seekTargetSec = null
+            if (_isPlaying.value) _playbackStatus.value = PlaybackStatus.BUFFERING
+        }
         requestAudioFocus()
         triggerPlaybackPill(song)
 
@@ -986,6 +1010,7 @@ object MusicPlayerManager {
                                 applyEffectiveVolume()
                             }
                             triggerServiceUpdate()
+                            preResolveUpcoming()
                         }
                         setOnInfoListener { mp, what, _ ->
                             if (mp == mediaPlayer) {
@@ -1025,6 +1050,15 @@ object MusicPlayerManager {
                                 )
                             }
                             true
+                        }
+                        setOnSeekCompleteListener { mp ->
+                            if (mp == mediaPlayer) {
+                                seekTargetSec = null
+                                try { _currentTime.value = mp.currentPosition / 1000 } catch (e: Throwable) {}
+                                if (_isPlaying.value) {
+                                    _playbackStatus.value = PlaybackStatus.PLAYING
+                                }
+                            }
                         }
                         prepareAsync()
                     }
@@ -1169,6 +1203,40 @@ object MusicPlayerManager {
         triggerServiceUpdate()
     }
 
+    /**
+     * v1.7.1: while the current song plays, resolve the next song's stream
+     * URL in the background (cached 5 min in OnlineMusicService) so tapping
+     * Next skips the auth-token network round-trip entirely.
+     */
+    private fun preResolveUpcoming() {
+        val candidates = mutableListOf<Song>()
+        _queue.value.firstOrNull()?.let { candidates.add(it) }
+        val list = _songs.value
+        val idx = _activeIndex.value
+        if (list.isNotEmpty() && idx in list.indices) {
+            val nextIdx = when {
+                idx + 1 < list.size -> idx + 1
+                _repeatMode.value != 0 -> 0
+                else -> -1
+            }
+            if (nextIdx in list.indices && nextIdx != idx) candidates.add(list[nextIdx])
+            if (idx - 1 >= 0) candidates.add(list[idx - 1])
+        }
+        val quality = _streamQualityKbps.value
+        candidates.distinctBy { it.contentUri }.forEach { song ->
+            val uri = song.contentUri ?: return@forEach
+            if (uri.startsWith("jiosaavn://")) {
+                scope.launch(Dispatchers.IO) {
+                    try {
+                        com.example.service.OnlineMusicService.resolveJioSaavnUrl(
+                            uri.removePrefix("jiosaavn://"), quality
+                        )
+                    } catch (e: Throwable) {}
+                }
+            }
+        }
+    }
+
     fun playNextSong(isAuto: Boolean = false) {
         // Explicit Up Next queue wins over shuffle/list order, and works
         // even when the main list is empty.
@@ -1285,10 +1353,24 @@ object MusicPlayerManager {
             isCrossfadeTriggeredForCurrent = false
         }
         
+        seekTargetSec = target
+        seekStartedAtMs = System.currentTimeMillis()
         try {
-            mediaPlayer?.seekTo(target * 1000)
+            val mp = mediaPlayer
+            if (mp != null) {
+                if (_isPlaying.value) _playbackStatus.value = PlaybackStatus.BUFFERING
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    // Closest sync frame: audio resumes at the new spot
+                    // fast instead of decoding to the exact sample.
+                    mp.seekTo((target * 1000).toLong(), MediaPlayer.SEEK_CLOSEST_SYNC)
+                } else {
+                    mp.seekTo(target * 1000)
+                }
+            } else {
+                seekTargetSec = null
+            }
         } catch (e: Throwable) {
-            // ignore
+            seekTargetSec = null
         }
 
         triggerServiceUpdate()

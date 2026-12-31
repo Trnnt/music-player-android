@@ -18,6 +18,20 @@ object OnlineMusicService {
         .readTimeout(15, TimeUnit.SECONDS)
         .build()
 
+    // Resolved stream-URL cache (v1.7.1): switching songs used to pay a
+    // full auth-token network round-trip before prepare could even start.
+    // Pre-resolving the next song while the current one plays makes Next
+    // near-instant. Auth URLs are short-lived, so entries expire fast.
+    private data class CachedUrl(val url: String, val atMs: Long)
+    private val urlCache = java.util.concurrent.ConcurrentHashMap<String, CachedUrl>()
+    private const val URL_CACHE_TTL_MS = 5 * 60 * 1000L
+
+    /** Pure TTL check, unit-tested via StreamUrlCachePolicy. */
+    internal fun cachedUrl(key: String, nowMs: Long): String? {
+        val hit = urlCache[key] ?: return null
+        return if (nowMs - hit.atMs < URL_CACHE_TTL_MS) hit.url else null
+    }
+
     private val beautifulColors = listOf(
         "#6C5B7B", "#D4C5A0", "#8B4040", "#1A1A1A", 
         "#A0A8B8", "#4A6E8A", "#888888", "#C8C8D0", 
@@ -245,6 +259,8 @@ object OnlineMusicService {
 
     suspend fun resolveJioSaavnUrl(encryptedUrl: String, bitrateKbps: Int = 320): String? = withContext(Dispatchers.IO) {
         val bitrate = if (bitrateKbps in listOf(96, 160, 320)) bitrateKbps else 320
+        val cacheKey = "$bitrate|$encryptedUrl"
+        cachedUrl(cacheKey, System.currentTimeMillis())?.let { return@withContext it }
         try {
             val encodedUrl = URLEncoder.encode(encryptedUrl, "UTF-8")
             val url = "https://www.jiosaavn.com/api.php?__call=song.generateAuthToken&url=$encodedUrl&bitrate=$bitrate&api_version=4&_format=json&ctx=web6dot0&_marker=0"
@@ -264,6 +280,7 @@ object OnlineMusicService {
                 val json = JSONObject(body)
                 val authUrl = json.optString("auth_url", "")
                 if (authUrl.isNotEmpty()) {
+                    urlCache[cacheKey] = CachedUrl(authUrl, System.currentTimeMillis())
                     return@withContext authUrl
                 }
             }
