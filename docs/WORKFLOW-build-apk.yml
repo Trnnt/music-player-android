@@ -93,6 +93,7 @@ jobs:
         env:
           MUZIK_KEYSTORE_PASSWORD: ${{ secrets.MUZIK_KEYSTORE_PASSWORD }}
           MUZIK_KEY_ALIAS: ${{ secrets.MUZIK_KEY_ALIAS }}
+          MUZIK_API_BASE_URL: ${{ secrets.MUZIK_API_BASE_URL }}
           MUZIK_KEY_PASSWORD: ${{ secrets.MUZIK_KEY_PASSWORD }}
         run: ./gradlew assembleRelease bundleRelease --no-daemon --no-configuration-cache --stacktrace
 

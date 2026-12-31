@@ -17,6 +17,7 @@ import com.example.data.Song
 import com.example.data.MusicPlayerManager
 import com.example.service.GeminiMoodService
 import com.example.service.MoodRecommendation
+import com.example.service.MuzikApiClient
 import com.example.service.OnlineMusicService
 import com.example.ui.theme.PlayerTheme
 import com.google.firebase.FirebaseApp
@@ -31,6 +32,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlin.coroutines.resume
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -644,6 +647,7 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun playSong(song: Song) {
+        MuzikApiClient.queueEvent("play", song.id, song.title, song.artist)
         // Direct play starts fresh: a stale Up Next queue from an earlier
         // list must not hijack what plays next (felt like random playback).
         MusicPlayerManager.clearQueue()
@@ -679,6 +683,10 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun toggleFavorite(songId: Int) {
+        val nowFav = songId !in MusicPlayerManager.favorites.value
+        val favSong = MusicPlayerManager.songs.value.firstOrNull { it.id == songId }
+        MuzikApiClient.queueEvent(if (nowFav) "like" else "unlike", songId,
+            favSong?.title ?: "", favSong?.artist ?: "")
         MusicPlayerManager.toggleFavorite(songId)
         syncStateToCloud()
     }
@@ -688,6 +696,7 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun playOnlineSong(song: Song) {
+        MuzikApiClient.queueEvent("play", song.id, song.title, song.artist)
         MusicPlayerManager.playOnlineSong(song)
         syncStateToCloud()
     }
@@ -762,6 +771,19 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
 
     /** Firestore users/{uid} doc for owner analytics. Merge: createdAt only set on register. */
     private fun upsertUserDoc(uid: String, name: String, email: String, isNew: Boolean) {
+        // MongoDB backend sync (no-op until MUZIK_API_BASE_URL configured).
+        // Token provider: fresh Firebase ID token per API call.
+        MuzikApiClient.tokenProvider = {
+            suspendCancellableCoroutine<String?> { cont ->
+                val u = firebaseAuth?.currentUser
+                if (u == null) cont.resume(null)
+                else u.getIdToken(false)
+                    .addOnSuccessListener { cont.resume(it.token) }
+                    .addOnFailureListener { cont.resume(null) }
+            }
+        }
+        MuzikApiClient.syncUser(name, com.nishantkumar.muzik.BuildConfig.VERSION_NAME,
+            android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL)
         val app = firebaseApp ?: return
         try {
             val now = System.currentTimeMillis()
@@ -807,6 +829,18 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
         if (!isOwnerAccount) { _adminStats.value = "Owner account only."; return }
         val app = firebaseApp ?: run { _adminStats.value = "Firebase not configured."; return }
         _adminStats.value = "Loading..."
+        if (MuzikApiClient.isConfigured) {
+            viewModelScope.launch {
+                val apiStats = MuzikApiClient.adminStats()
+                if (apiStats != null) { _adminStats.value = apiStats; return@launch }
+                loadFirestoreAdminStats(app)
+            }
+            return
+        }
+        loadFirestoreAdminStats(app)
+    }
+
+    private fun loadFirestoreAdminStats(app: FirebaseApp) {
         val now = System.currentTimeMillis(); val day = 24L*60*60*1000
         FirebaseFirestore.getInstance(app).collection("users").get()
             .addOnSuccessListener { snap ->

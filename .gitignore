@@ -22,3 +22,6 @@ debug.keystore
 *.keystore
 !debug.keystore
 keystore.properties
+
+node_modules/
+server/.env

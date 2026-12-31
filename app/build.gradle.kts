@@ -14,13 +14,17 @@ android {
     applicationId = "com.nishantkumar.muzik"
     minSdk = 24
     targetSdk = 36
-    versionCode = 12
-    versionName = "1.8"
+    versionCode = 13
+    versionName = "1.8.1"
     // Store-safe mode (Play Store build): local library + Bridge + player
     // only; unlicensed catalog streaming/downloads compiled off.
     // Build with: ./gradlew bundleRelease -PmuzikStoreSafe=true
     val storeSafe = (project.findProperty("muzikStoreSafe") as? String)?.toBoolean() ?: false
     buildConfigField("boolean", "STORE_SAFE_MODE", storeSafe.toString())
+    // MuZik backend API (server/ Node + MongoDB Atlas). Empty = disabled.
+    // CI injects from GitHub secret MUZIK_API_BASE_URL (see docs/MONGODB_SETUP.md).
+    val apiBaseUrl = System.getenv("MUZIK_API_BASE_URL") ?: ""
+    buildConfigField("String", "MUZIK_API_BASE_URL", "\"" + apiBaseUrl + "\"")
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
