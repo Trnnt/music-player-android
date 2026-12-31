@@ -64,3 +64,26 @@ class QueueLogicTest {
         assertEquals(11 to null, QueueLogic.cycleAbLoop(10, null, 11))
     }
 }
+
+class PlaybackGateTest {
+
+    @Test fun latestRequestIsCurrent() {
+        assertTrue(com.example.data.PlaybackGate.isCurrent(3, 3))
+    }
+
+    @Test fun staleLocalPrepareCannotStartUnderNewerOnlineSong() {
+        // Local song requested at generation 1, online at generation 2.
+        // The local prepare finishing late must never start.
+        assertEquals(false, com.example.data.PlaybackGate.shouldStart(
+            captured = 1, current = 2, wantsPlaying = true, remoteOwner = false))
+        assertEquals(true, com.example.data.PlaybackGate.shouldStart(
+            captured = 2, current = 2, wantsPlaying = true, remoteOwner = false))
+    }
+
+    @Test fun pausedOrRemoteOwnedNeverStarts() {
+        assertEquals(false, com.example.data.PlaybackGate.shouldStart(
+            captured = 2, current = 2, wantsPlaying = false, remoteOwner = false))
+        assertEquals(false, com.example.data.PlaybackGate.shouldStart(
+            captured = 2, current = 2, wantsPlaying = true, remoteOwner = true))
+    }
+}

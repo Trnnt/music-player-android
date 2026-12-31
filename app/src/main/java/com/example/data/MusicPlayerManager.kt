@@ -19,6 +19,29 @@ enum class PlaybackStatus { IDLE, BUFFERING, PLAYING, PAUSED, ERROR }
 
 object MusicPlayerManager {
     private var mediaPlayer: MediaPlayer? = null
+
+    /**
+     * Bumped on EVERY play request / stop / handoff (v1.5.1). Async
+     * prepare work captures its generation and must still be current
+     * before it may create or start a player — see PlaybackGate. This is
+     * what stops a stale local prepare from starting underneath a newer
+     * online song and becoming an unstoppable ghost.
+     */
+    private var playbackGeneration = 0
+
+    private fun stopAndRelease(mp: MediaPlayer?) {
+        if (mp == null) return
+        try { if (mp.isPlaying) mp.stop() } catch (e: Throwable) {}
+        try { mp.release() } catch (e: Throwable) {}
+    }
+
+    /** Kill the crossfade tail so pause/stop means total silence. */
+    private fun killFadingPlayer() {
+        crossfadeJob?.cancel()
+        crossfadeJob = null
+        stopAndRelease(fadingOutPlayer)
+        fadingOutPlayer = null
+    }
     private var appContext: Context? = null
     private val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
 
@@ -82,6 +105,7 @@ object MusicPlayerManager {
         if (_playbackStatus.value == PlaybackStatus.PLAYING) {
             _playbackStatus.value = PlaybackStatus.PAUSED
         }
+        killFadingPlayer()
         try {
             if (mediaPlayer?.isPlaying == true) mediaPlayer?.pause()
         } catch (e: Throwable) {}
@@ -220,6 +244,7 @@ object MusicPlayerManager {
      * pick up exactly where the phone left off.
      */
     fun handoffToRemote(deviceName: String) {
+        playbackGeneration++
         crossfadeJob?.cancel()
         crossfadeJob = null
         try {
@@ -798,6 +823,7 @@ object MusicPlayerManager {
 
     fun playActiveSong(isAuto: Boolean = false) {
         val song = getActiveSong() ?: return
+        val generation = ++playbackGeneration
         _isPlayerActive.value = true
         _totalDuration.value = song.duration
         val resumeSec = pendingResumeSec
@@ -816,6 +842,7 @@ object MusicPlayerManager {
         if (_remoteOwnerName.value != null) {
             // A Bridge device owns the audio: track state only, stay silent.
             // The remote client sees the new trackNonce and loads the stream.
+            killFadingPlayer()
             try {
                 if (mediaPlayer?.isPlaying == true) mediaPlayer?.pause()
             } catch (e: Throwable) {}
@@ -875,6 +902,11 @@ object MusicPlayerManager {
                         uriStr
                     }
 
+                    if (!PlaybackGate.isCurrent(generation, playbackGeneration)) {
+                        // A newer song/stop superseded this request while
+                        // the stream URL resolved. Never create a player.
+                        return@launch
+                    }
                     if (resolvedUri.isEmpty()) {
                         Log.e("MusicPlayerManager", "Stream URL resolution failed for ${song.title}")
                         handlePlaybackError(
@@ -883,6 +915,11 @@ object MusicPlayerManager {
                         return@launch
                     }
 
+                    // One engine only: anything still referenced here is a
+                    // stale player from an older request. Kill it before
+                    // the new one takes ownership.
+                    stopAndRelease(mediaPlayer)
+                    mediaPlayer = null
                     val newPlayer = MediaPlayer()
                     mediaPlayer = newPlayer
                     newPlayer.apply {
@@ -905,7 +942,9 @@ object MusicPlayerManager {
                         }
 
                         setOnPreparedListener { mp ->
-                            if (mp != mediaPlayer) {
+                            if (mp != mediaPlayer ||
+                                !PlaybackGate.isCurrent(generation, playbackGeneration)
+                            ) {
                                 try {
                                     mp.stop()
                                     mp.release()
@@ -929,7 +968,11 @@ object MusicPlayerManager {
                             if (resumeSec > 0 && resumeSec < _totalDuration.value - 5) {
                                 try { mp.seekTo(resumeSec * 1000) } catch (e: Throwable) {}
                             }
-                            if (_isPlaying.value) {
+                            if (PlaybackGate.shouldStart(
+                                    generation, playbackGeneration,
+                                    _isPlaying.value, _remoteOwnerName.value != null
+                                )
+                            ) {
                                 mp.start()
                                 _playbackStatus.value = PlaybackStatus.PLAYING
                                 applyPlaybackSpeed(mp)
@@ -960,13 +1003,18 @@ object MusicPlayerManager {
                             true
                         }
                         setOnCompletionListener { mp ->
-                            if (mp == mediaPlayer && !isCrossfadeTriggeredForCurrent) {
+                            if (mp == mediaPlayer &&
+                                PlaybackGate.isCurrent(generation, playbackGeneration) &&
+                                !isCrossfadeTriggeredForCurrent
+                            ) {
                                 saveContinuePosition()
                                 playNextSong(isAuto = true)
                             }
                         }
                         setOnErrorListener { mp, what, extra ->
-                            if (mp == mediaPlayer) {
+                            if (mp == mediaPlayer &&
+                                PlaybackGate.isCurrent(generation, playbackGeneration)
+                            ) {
                                 Log.e(
                                     "MusicPlayerManager",
                                     "MediaPlayer error for ${song.title}: what=$what, extra=$extra"
@@ -981,6 +1029,9 @@ object MusicPlayerManager {
                         prepareAsync()
                     }
                 } catch (e: Throwable) {
+                    if (!PlaybackGate.isCurrent(generation, playbackGeneration)) {
+                        return@launch
+                    }
                     Log.e("MusicPlayerManager", "Error preparing MediaPlayer for ${song.title}", e)
                     handlePlaybackError(
                         "Playback of \"${song.title}\" failed. Check your connection and try again."
@@ -1094,10 +1145,15 @@ object MusicPlayerManager {
                 } else {
                     mp.start()
                     _playbackStatus.value = PlaybackStatus.PLAYING
+                    // A pause during crossfade cancels the fade job; make
+                    // sure the surviving player is back at full volume.
+                    applyEffectiveVolume()
                     applyAudioEffects()
                 }
             } else {
                 // User-initiated pause: no auto-resume, remember the spot.
+                // Silence EVERY engine, including a crossfade tail.
+                killFadingPlayer()
                 resumeOnFocusGain = false
                 if (mp?.isPlaying == true) {
                     mp.pause()
@@ -1188,6 +1244,8 @@ object MusicPlayerManager {
     fun setActiveIndex(index: Int, startPlayback: Boolean = true) {
         val list = _songs.value
         if (index == -1) {
+            playbackGeneration++
+            killFadingPlayer()
             _remoteOwnerName.value = null
             _activeIndex.value = -1
             _isPlaying.value = false
@@ -1275,6 +1333,7 @@ object MusicPlayerManager {
     }
 
     fun closePlayer() {
+        playbackGeneration++
         _remoteOwnerName.value = null
         saveContinuePosition()
         abandonAudioFocus()

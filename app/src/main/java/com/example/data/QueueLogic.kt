@@ -69,3 +69,31 @@ object QueueLogic {
         else -> null to null
     }
 }
+
+/**
+ * Single-owner gate for the one audio engine (v1.5.1 ghost-playback fix).
+ *
+ * Every play request bumps a generation counter. Async work (stream-URL
+ * resolution, MediaPlayer prepare) captures its generation and may only
+ * create/start a player while it is still the latest request. Without
+ * this, a slow local prepare could finish after the user switched to an
+ * online song, start playing, and lose its reference when the online
+ * player overwrote it — two songs at once, one of them unstoppable.
+ */
+object PlaybackGate {
+
+    /** True while [captured] is still the newest play request. */
+    fun isCurrent(captured: Int, current: Int): Boolean = captured == current
+
+    /**
+     * May a prepared player actually start making sound? Only if it is
+     * still the latest request, the user still wants playback, and no
+     * Bridge device owns the audio.
+     */
+    fun shouldStart(
+        captured: Int,
+        current: Int,
+        wantsPlaying: Boolean,
+        remoteOwner: Boolean
+    ): Boolean = isCurrent(captured, current) && wantsPlaying && !remoteOwner
+}
