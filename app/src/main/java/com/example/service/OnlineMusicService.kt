@@ -21,7 +21,35 @@ import kotlinx.coroutines.withContext
 /** A real artist entity from autocomplete (never derived from a song banner). */
 data class ArtistResult(val name: String, val imageUrl: String?, val token: String?)
 
-data class SearchBundle(val songs: List<Song>, val artists: List<ArtistResult>)
+/** Playlist / compilation entity — never presented as an artist. */
+data class CollectionResult(
+    val name: String, val imageUrl: String?, val token: String?, val kind: String
+)
+
+data class SearchBundle(
+    val songs: List<Song>,
+    val artists: List<ArtistResult>,
+    val collections: List<CollectionResult> = emptyList()
+)
+
+/**
+ * JioSaavn autocomplete labels compilation entities ("Bollywood HITS",
+ * "Popular Bollywood Hits") as type=artist, with a default placeholder
+ * image and no artist URL (live-verified 2027-01-01). Classify those as
+ * collections so Search never shows a playlist under Artists / Follow.
+ */
+fun isCollectionEntity(name: String, imageUrl: String?, token: String?): Boolean {
+    val img = imageUrl.orEmpty()
+    if (img.contains("artist-default")) return true
+    if (token != null) return false
+    val n = name.lowercase()
+    val generic = listOf(
+        "hits", "playlist", "top ", "best of", "evergreen", "romantic",
+        "party", "workout", "chill", "trending", "bollywood", "punjabi",
+        "songs", "collection", "mix", "lofi", "devotional", "bhajan"
+    )
+    return generic.any { n.contains(it) }
+}
 
 /**
  * Online catalog (v1.9.0 rewrite).
@@ -197,19 +225,27 @@ object OnlineMusicService {
         }
     }
 
-    private fun containersFromAutocomplete(json: JSONObject, query: String): Pair<List<Container>, List<ArtistResult>> {
+    private fun containersFromAutocomplete(json: JSONObject, query: String): Triple<List<Container>, List<ArtistResult>, List<CollectionResult>> {
         val q = query.trim().lowercase()
         val generic = q in setOf("trending songs", "trending", "top hits", "bollywood hits",
             "punjabi hits", "pop hits", "party hits", "romantic songs", "workout music") ||
             q.startsWith("trending")
         val artists = mutableListOf<ArtistResult>()
+        val collections = mutableListOf<CollectionResult>()
         val artistContainers = mutableListOf<Container>()
         fun addArtist(obj: JSONObject) {
             val name = ArtworkPolicy.decodeEntities(obj.optString("title", ""))
             if (name.isBlank()) return
             // api_version=4 renames url -> perma_url in autocomplete.
             val token = tokenOf(obj.optString("url", "").ifBlank { obj.optString("perma_url", "") })
-            val image = ArtworkPolicy.normalize(obj.optString("image", ""), 150)
+            val rawImage = obj.optString("image", "")
+            val image = ArtworkPolicy.normalize(rawImage, 150)
+            if (isCollectionEntity(name, rawImage, token)) {
+                if (collections.none { it.name.equals(name, true) }) {
+                    collections.add(CollectionResult(name, null, token, "Collection"))
+                }
+                return
+            }
             if (artists.none { it.name.equals(name, true) }) {
                 artists.add(ArtistResult(name, image, token))
             }
@@ -241,7 +277,23 @@ object OnlineMusicService {
         // where compilation albums caused the identical-banner list.
         val playlists = containers("playlists", "playlist", 2)
         val albums = if (generic) emptyList() else containers("albums", "album", 2)
-        return (artistContainers + playlists + albums) to artists
+        // Editorial playlists are collections with real artwork.
+        json.optJSONObject("playlists")?.optJSONArray("data")?.let { arr ->
+            for (i in 0 until minOf(arr.length(), 4)) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val name = ArtworkPolicy.decodeEntities(obj.optString("title", ""))
+                if (name.isBlank() || collections.any { it.name.equals(name, true) }) continue
+                collections.add(
+                    CollectionResult(
+                        name,
+                        ArtworkPolicy.normalize(obj.optString("image", ""), 150),
+                        tokenOf(obj.optString("url", "").ifBlank { obj.optString("perma_url", "") }),
+                        "Playlist"
+                    )
+                )
+            }
+        }
+        return Triple(artistContainers + playlists + albums, artists, collections)
     }
 
     private val bundleCache = ConcurrentHashMap<String, Pair<SearchBundle, Long>>()
@@ -270,15 +322,18 @@ object OnlineMusicService {
                 }
                 val autocomplete = autocompleteDeferred.await()
                 val direct = directDeferred.await()
-                val (containers, artists) = if (autocomplete != null) {
+                val (containers, artists, collections) = if (autocomplete != null) {
                     containersFromAutocomplete(autocomplete, query)
-                } else emptyList<Container>() to emptyList()
+                } else Triple(
+                    emptyList<Container>(), emptyList<ArtistResult>(),
+                    emptyList<CollectionResult>()
+                )
                 val resolved = containers.map { async { resolveContainer(it) } }
                     .flatMap { it.await() }
                 val songs = ArtworkPolicy.curate(
                     direct + resolved, query, limit = 30, hideExplicit = hideExplicit
                 )
-                SearchBundle(songs, artists)
+                SearchBundle(songs, artists, collections)
             }
         } catch (e: Exception) {
             Log.e(TAG, "search failed for $query", e)

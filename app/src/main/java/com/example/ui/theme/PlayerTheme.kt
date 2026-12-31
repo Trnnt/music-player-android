@@ -26,14 +26,16 @@ val PlayerGreen = Color(0xFF1ED760)
 val PlayerGreenDark = Color(0xFF1DB954)
 
 val LightThemeColors = PlayerThemeColors(
-    background = Color(0xFFFFFFFF),
-    surface = Color(0xFFF0F0F0),
-    textPrimary = Color(0xFF121212),
-    textSecondary = Color(0xFF5A5A5A),
-    primary = Color(0xFF148A3C),
-    cardBg = Color(0xFFF6F6F6),
-    bottomNavBg = Color.White,
-    panelBg = Color.White,
+    // Warm ivory ground, white cards, deep-green accent: cards and the
+    // mini-player read as raised surfaces instead of flat white-on-white.
+    background = Color(0xFFF4F4F0),
+    surface = Color(0xFFE7E7E0),
+    textPrimary = Color(0xFF14181A),
+    textSecondary = Color(0xFF5B625F),
+    primary = Color(0xFF12733A),
+    cardBg = Color(0xFFFFFFFF),
+    bottomNavBg = Color(0xFFFFFFFF),
+    panelBg = Color(0xFFFFFFFF),
     isDark = false
 )
 

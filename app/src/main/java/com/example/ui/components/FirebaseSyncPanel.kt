@@ -235,9 +235,9 @@ fun FirebaseSyncPanel(
             enabled = !isLoading,
             modifier = Modifier.fillMaxWidth().height(52.dp),
             shape = RoundedCornerShape(14.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = theme.primary, contentColor = Color.Black)
+            colors = ButtonDefaults.buttonColors(containerColor = theme.primary, contentColor = if (theme.isDark) Color.Black else Color.White)
         ) {
-            if (isLoading) CircularProgressIndicator(Modifier.size(22.dp), color = Color.Black, strokeWidth = 2.dp)
+            if (isLoading) CircularProgressIndicator(Modifier.size(22.dp), color = if (theme.isDark) Color.Black else Color.White, strokeWidth = 2.dp)
             else Text(if (isSignUpMode) "Create account" else "Sign in", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
         }
 

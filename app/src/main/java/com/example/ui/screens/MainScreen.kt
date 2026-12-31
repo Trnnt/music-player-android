@@ -136,6 +136,9 @@ private sealed interface Destination {
     data object Bridge : Destination
     data class Playlist(val id: String) : Destination
     data class Artist(val name: String) : Destination
+    data class Collection(
+        val name: String, val imageUrl: String?, val kind: String
+    ) : Destination
     data class Album(val name: String) : Destination
 }
 
@@ -174,6 +177,7 @@ fun MainScreen(
     val searchQuery by viewModel.searchQuery.collectAsState()
     val onlineResults by viewModel.onlineSearchResults.collectAsState()
     val artistResults by viewModel.artistResults.collectAsState()
+    val collectionResults by viewModel.collectionResults.collectAsState()
     val isOnlineSearching by viewModel.isOnlineSearching.collectAsState()
     val moodGreeting by viewModel.moodGreeting.collectAsState()
     val moodRecommendations by viewModel.moodRecommendations.collectAsState()
@@ -667,6 +671,9 @@ fun MainScreen(
                                     artist = dest.name,
                                     songs = artistSongs,
                                     isFollowing = followedArtists.contains(dest.name),
+                                    heroImageUrl = artistResults.firstOrNull {
+                                        it.name.equals(dest.name, true)
+                                    }?.imageUrl,
                                     actions = actions,
                                     onBack = { destination = null },
                                     onToggleFollow = {
@@ -677,6 +684,21 @@ fun MainScreen(
                                         }
                                         PlaylistStore.saveFollowedArtists(context, followedArtists)
                                     },
+                                    onOpenAlbum = { album ->
+                                        destination = Destination.Album(album)
+                                    }
+                                )
+                            }
+                            dest is Destination.Collection -> {
+                                PlayerArtistScreen(
+                                    artist = dest.name,
+                                    songs = emptyList(),
+                                    isFollowing = false,
+                                    kindLabel = dest.kind,
+                                    heroImageUrl = dest.imageUrl,
+                                    actions = actions,
+                                    onBack = { destination = null },
+                                    onToggleFollow = {},
                                     onOpenAlbum = { album ->
                                         destination = Destination.Album(album)
                                     }
@@ -770,6 +792,12 @@ fun MainScreen(
                                     localSongs = songsList,
                                     onlineResults = onlineResults,
                                     artistResults = artistResults,
+                                    collectionResults = collectionResults,
+                                    onOpenCollection = { collection ->
+                                        destination = Destination.Collection(
+                                            collection.name, collection.imageUrl, collection.kind
+                                        )
+                                    },
                                     isSearching = isOnlineSearching,
                                     recentSearches = recentSearches,
                                     onClearRecentSearches = {

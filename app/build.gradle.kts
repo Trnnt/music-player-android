@@ -14,8 +14,8 @@ android {
     applicationId = "com.nishantkumar.muzik"
     minSdk = 24
     targetSdk = 36
-    versionCode = 19
-    versionName = "1.9.0"
+    versionCode = 20
+    versionName = "1.9.1"
     // Store-safe mode (Play Store build): local library + Bridge + player
     // only; unlicensed catalog streaming/downloads compiled off.
     // Build with: ./gradlew bundleRelease -PmuzikStoreSafe=true

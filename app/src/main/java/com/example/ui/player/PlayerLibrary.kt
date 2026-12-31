@@ -146,7 +146,7 @@ fun PlayerLibraryScreen(
         modifier = modifier
             .fillMaxSize()
             .statusBarsPadding(),
-        contentPadding = PaddingValues(bottom = 120.dp),
+        contentPadding = PaddingValues(bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         item {
@@ -325,7 +325,7 @@ fun PlayerLibraryScreen(
                     LibraryRow(
                         title = artist,
                         subtitle = buildString {
-                            append("Artist")
+                            append(kindLabel)
                             val count = songs.count { it.artist == artist }
                             if (count > 0) append(" · $count songs")
                             if (followedArtists.contains(artist)) append(" · Following")
@@ -496,7 +496,7 @@ fun PlayerPlaylistScreen(
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = 120.dp)
+        contentPadding = PaddingValues(bottom = 28.dp)
     ) {
         item {
             Column(
@@ -528,10 +528,10 @@ fun PlayerPlaylistScreen(
                             modifier = Modifier
                                 .size(200.dp)
                                 .clip(RoundedCornerShape(6.dp))
-                                .background(Color(0xFF282828)),
+                                .background(theme.surface),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(Icons.Rounded.LibraryMusic, contentDescription = null, tint = Color(0xFFB3B3B3), modifier = Modifier.size(72.dp))
+                            Icon(Icons.Rounded.LibraryMusic, contentDescription = null, tint = theme.textSecondary, modifier = Modifier.size(72.dp))
                         }
                     }
                 }
@@ -627,6 +627,9 @@ fun PlayerArtistScreen(
     artist: String,
     songs: List<Song>,
     isFollowing: Boolean,
+    /** "Artist" for real artists; "Playlist"/"Collection" otherwise. */
+    kindLabel: String = "Artist",
+    heroImageUrl: String? = null,
     actions: SongActions,
     onBack: () -> Unit,
     onToggleFollow: () -> Unit,
@@ -673,7 +676,7 @@ fun PlayerArtistScreen(
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = 120.dp)
+        contentPadding = PaddingValues(bottom = 28.dp)
     ) {
         item {
             // Full-bleed hero with slow Living motion (reference: Apple /
@@ -695,7 +698,36 @@ fun PlayerArtistScreen(
                         .align(Alignment.Center)
                         .padding(bottom = 72.dp)
                 ) {
-                    ArtistAvatar(name = artist, imageUrl = null, size = 132.dp)
+                    if (kindLabel == "Artist") {
+                        ArtistAvatar(name = artist, imageUrl = heroImageUrl, size = 132.dp)
+                    } else if (!heroImageUrl.isNullOrEmpty()) {
+                        Box(
+                            modifier = Modifier.size(132.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                        ) {
+                            com.example.ui.components.ArtworkImage(
+                                url = heroImageUrl,
+                                contentDescription = "Artwork for $artist",
+                                modifier = Modifier.fillMaxSize(),
+                                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                                targetPx = 500
+                            )
+                        }
+                    } else {
+                        Box(
+                            modifier = Modifier.size(132.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(theme.surface),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                Icons.Rounded.LibraryMusic,
+                                contentDescription = null,
+                                tint = theme.textSecondary,
+                                modifier = Modifier.size(56.dp)
+                            )
+                        }
+                    }
                 }
                 Box(
                     modifier = Modifier
@@ -747,7 +779,7 @@ fun PlayerArtistScreen(
                             if (allSongs.isNotEmpty()) {
                                 append(" · ${allSongs.size} songs in MuZik")
                             }
-                            if (albums.isNotEmpty()) {
+                            if (kindLabel == "Artist" && albums.isNotEmpty()) {
                                 append(" · ${albums.size} albums")
                             }
                             if (moodTag != null) append(" · $moodTag mood")
@@ -766,7 +798,7 @@ fun PlayerArtistScreen(
                     .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Box(
+                if (kindLabel == "Artist") Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(20.dp))
                         .border(
@@ -960,7 +992,7 @@ fun PlayerAlbumScreen(
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = 120.dp)
+        contentPadding = PaddingValues(bottom = 28.dp)
     ) {
         item {
             // Hero treatment matching the artist page.

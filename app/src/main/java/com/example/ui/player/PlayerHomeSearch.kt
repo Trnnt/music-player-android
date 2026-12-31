@@ -1,6 +1,7 @@
 package com.example.ui.player
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -32,6 +33,7 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Cast
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.CircularProgressIndicator
@@ -106,7 +108,7 @@ fun PlayerHomeScreen(
         modifier = modifier
             .fillMaxSize()
             .statusBarsPadding(),
-        contentPadding = PaddingValues(bottom = 120.dp),
+        contentPadding = PaddingValues(bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp)
     ) {
         item {
@@ -715,6 +717,8 @@ fun PlayerSearchScreen(
     localSongs: List<Song>,
     onlineResults: List<Song>,
     artistResults: List<com.example.service.ArtistResult> = emptyList(),
+    collectionResults: List<com.example.service.CollectionResult> = emptyList(),
+    onOpenCollection: (com.example.service.CollectionResult) -> Unit = {},
     isSearching: Boolean,
     recentSearches: List<String>,
     onClearRecentSearches: () -> Unit,
@@ -739,8 +743,14 @@ fun PlayerSearchScreen(
     }
     // Artists as entities: exact-name match pinned first so searching an
     // artist's name leads straight to their full collection page.
-    val artists = remember(combined, query, artistResults) {
+    val artists = remember(combined, query, artistResults, collectionResults) {
+        val collectionNames = collectionResults.map { it.name.lowercase() }.toSet()
         val counts = (combined.map { it.artist } + artistResults.map { it.name })
+            .filter { it.lowercase() !in collectionNames }
+            .filter {
+                !com.example.service.isCollectionEntity(it, null, null) ||
+                    artistResults.any { a -> a.name.equals(it, true) }
+            }
             .filter { it.isNotBlank() }
             .groupingBy { it }.eachCount()
         counts.keys.sortedWith(
@@ -761,7 +771,7 @@ fun PlayerSearchScreen(
         modifier = modifier
             .fillMaxSize()
             .statusBarsPadding(),
-        contentPadding = PaddingValues(bottom = 120.dp),
+        contentPadding = PaddingValues(bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         item {
@@ -777,8 +787,13 @@ fun PlayerSearchScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp)
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(if (theme.isDark) Color.White else theme.surface)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color.White)
+                        .border(
+                            1.dp,
+                            if (theme.isDark) Color.Transparent else theme.surface,
+                            RoundedCornerShape(10.dp)
+                        )
                         .padding(horizontal = 12.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -893,7 +908,7 @@ fun PlayerSearchScreen(
         } else {
             item {
                 FilterChips(
-                    options = listOf("All", "Songs", "Artists", "Albums"),
+                    options = listOf("All", "Songs", "Artists", "Playlists", "Albums"),
                     selected = filter,
                     onSelect = { filter = it }
                 )
@@ -969,6 +984,60 @@ fun PlayerSearchScreen(
                                 else "Artist · tap for all songs",
                                 color = theme.textSecondary,
                                 fontSize = 13.sp
+                            )
+                        }
+                    }
+                }
+            }
+            if ((filter == "Playlists" || filter == "All") && collectionResults.isNotEmpty()) {
+                item { SectionTitle("Playlists") }
+                items(collectionResults.take(if (filter == "All") 4 else 30),
+                    key = { "collection-${it.name}" }) { collection ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onOpenCollection(collection) }
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (!collection.imageUrl.isNullOrEmpty()) {
+                            Box(
+                                modifier = Modifier.size(56.dp)
+                                    .clip(RoundedCornerShape(6.dp))
+                            ) {
+                                com.example.ui.components.ArtworkImage(
+                                    url = collection.imageUrl,
+                                    contentDescription = "Artwork for ${collection.name}",
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                                    targetPx = 150
+                                )
+                            }
+                        } else {
+                            Box(
+                                modifier = Modifier.size(56.dp)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(theme.surface),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    Icons.Rounded.LibraryMusic,
+                                    contentDescription = null,
+                                    tint = theme.textSecondary,
+                                    modifier = Modifier.size(26.dp)
+                                )
+                            }
+                        }
+                        Spacer(Modifier.width(14.dp))
+                        Column {
+                            Text(
+                                collection.name, color = theme.textPrimary,
+                                fontSize = 16.sp, fontWeight = FontWeight.Medium,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                "${collection.kind} · tap for songs",
+                                color = theme.textSecondary, fontSize = 13.sp
                             )
                         }
                     }

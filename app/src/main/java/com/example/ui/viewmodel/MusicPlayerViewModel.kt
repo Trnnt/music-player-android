@@ -209,6 +209,10 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
         MutableStateFlow<List<com.example.service.ArtistResult>>(emptyList())
     val artistResults = _artistResults.asStateFlow()
 
+    private val _collectionResults =
+        MutableStateFlow<List<com.example.service.CollectionResult>>(emptyList())
+    val collectionResults = _collectionResults.asStateFlow()
+
     init {
         try { OnlineMusicService.init(application) } catch (t: Throwable) {
             Log.e("MusicPlayerVM", "Online cache init failed", t)
@@ -236,6 +240,7 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
                 if (query.isBlank()) {
                     _onlineSearchResults.value = emptyList()
                     _artistResults.value = emptyList()
+                    _collectionResults.value = emptyList()
                     _isOnlineSearching.value = false
                 } else {
                     searchJob = launch {
@@ -249,6 +254,7 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
                             )
                             _onlineSearchResults.value = bundle.songs
                             _artistResults.value = bundle.artists
+                            _collectionResults.value = bundle.collections
                         } catch (t: Throwable) {
                             // Keep previous results on screen instead of
                             // blanking the list on a flaky connection.

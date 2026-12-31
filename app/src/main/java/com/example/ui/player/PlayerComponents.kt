@@ -211,13 +211,13 @@ fun PlaylistArtwork(playlist: UserPlaylist, size: Dp, modifier: Modifier = Modif
             modifier = modifier
                 .size(size)
                 .clip(RoundedCornerShape(4.dp))
-                .background(Color(0xFF282828)),
+                .background(LocalPlayerTheme.current.surface),
             contentAlignment = Alignment.Center
         ) {
             Icon(
                 imageVector = Icons.Rounded.MusicNote,
                 contentDescription = null,
-                tint = Color(0xFFB3B3B3),
+                tint = LocalPlayerTheme.current.textSecondary,
                 modifier = Modifier.size(size / 2)
             )
         }
@@ -261,7 +261,9 @@ fun FilterChips(
             ) {
                 Text(
                     text = option,
-                    color = if (isSelected) Color.Black else theme.textPrimary,
+                    color = if (isSelected) {
+                        if (theme.isDark) Color.Black else Color.White
+                    } else theme.textPrimary,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold
                 )
