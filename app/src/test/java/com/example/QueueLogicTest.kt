@@ -3,6 +3,7 @@ package com.example
 import com.example.data.QueueLogic
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.random.Random
@@ -85,5 +86,16 @@ class PlaybackGateTest {
             captured = 2, current = 2, wantsPlaying = false, remoteOwner = false))
         assertEquals(false, com.example.data.PlaybackGate.shouldStart(
             captured = 2, current = 2, wantsPlaying = true, remoteOwner = true))
+    }
+
+    @Test fun hasAutoNextEndOfList() {
+        // Last song, repeat off, empty queue: play to natural end.
+        assertFalse(QueueLogic.hasAutoNext(5, 4, shuffle = false, repeatMode = 0, queueNotEmpty = false))
+        assertTrue(QueueLogic.hasAutoNext(5, 3, shuffle = false, repeatMode = 0, queueNotEmpty = false))
+        assertTrue(QueueLogic.hasAutoNext(5, 4, shuffle = false, repeatMode = 1, queueNotEmpty = false))
+        assertTrue(QueueLogic.hasAutoNext(5, 4, shuffle = false, repeatMode = 2, queueNotEmpty = false))
+        assertTrue(QueueLogic.hasAutoNext(5, 4, shuffle = true, repeatMode = 0, queueNotEmpty = false))
+        assertTrue(QueueLogic.hasAutoNext(1, 0, shuffle = false, repeatMode = 0, queueNotEmpty = true))
+        assertFalse(QueueLogic.hasAutoNext(0, -1, shuffle = false, repeatMode = 0, queueNotEmpty = false))
     }
 }

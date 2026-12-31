@@ -654,7 +654,12 @@ object MusicPlayerManager {
                         }
 
                         // Start crossfade when 4 seconds are remaining
-                        if (durSec > 5 && posSec >= durSec - 4 && !isCrossfadeTriggeredForCurrent) {
+                        if (durSec > 5 && posSec >= durSec - 4 && !isCrossfadeTriggeredForCurrent &&
+                            QueueLogic.hasAutoNext(
+                                _songs.value.size, _activeIndex.value, _isShuffle.value,
+                                _repeatMode.value, _queue.value.isNotEmpty()
+                            )
+                        ) {
                             isCrossfadeTriggeredForCurrent = true
                             Log.d("MusicPlayerManager", "Auto-transition crossfade triggered at $posSec / $durSec")
                             scope.launch(Dispatchers.Main) {
@@ -1393,7 +1398,12 @@ object MusicPlayerManager {
         // Proactively trigger the transitional crossfade if they seek into the last 4 seconds,
         // rather than waiting up to 500ms for the playback tick loop.
         val durSec = _totalDuration.value
-        if (durSec > 5 && target >= durSec - 4 && !isCrossfadeTriggeredForCurrent) {
+        if (durSec > 5 && target >= durSec - 4 && !isCrossfadeTriggeredForCurrent &&
+            QueueLogic.hasAutoNext(
+                _songs.value.size, _activeIndex.value, _isShuffle.value,
+                _repeatMode.value, _queue.value.isNotEmpty()
+            )
+        ) {
             isCrossfadeTriggeredForCurrent = true
             Log.d("MusicPlayerManager", "Proactive transition triggered by seek to $target / $durSec")
             scope.launch(Dispatchers.Main) {

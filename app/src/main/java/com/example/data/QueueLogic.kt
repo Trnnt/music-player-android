@@ -51,6 +51,23 @@ object QueueLogic {
         return (current - 1 + size) % size
     }
 
+    /**
+     * Will auto-advance actually start another (or repeat) song?
+     * False only at end-of-list with repeat off and an empty Up Next
+     * queue — there the current song must play to its natural end
+     * instead of being cut by the crossfade trigger.
+     */
+    fun hasAutoNext(
+        size: Int, current: Int, shuffle: Boolean,
+        repeatMode: Int, queueNotEmpty: Boolean
+    ): Boolean {
+        if (queueNotEmpty) return true
+        if (size <= 0) return false
+        if (repeatMode != 0) return true
+        if (shuffle && size > 1) return true
+        return current in 0 until size - 1
+    }
+
     /** Repeat button cycle: off -> all -> one -> off. */
     fun nextRepeatMode(current: Int): Int = when (current) {
         0 -> 1
