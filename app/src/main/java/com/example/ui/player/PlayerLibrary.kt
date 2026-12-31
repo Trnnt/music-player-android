@@ -1,5 +1,6 @@
 package com.example.ui.player
 
+import com.example.ui.components.ArtworkImage
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
@@ -80,7 +81,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
 import com.example.data.Song
 import com.example.data.UserHabitTracker
 import com.example.service.OnlineMusicService
@@ -703,8 +703,8 @@ fun PlayerArtistScreen(
                             drift.animateTo(0f, tween(16_000, easing = LinearEasing))
                         }
                     }
-                    AsyncImage(
-                        model = heroSong.imageUrl,
+                    ArtworkImage(
+                        url = heroSong.imageUrl,
                         contentDescription = "$artist artwork",
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
@@ -988,8 +988,8 @@ fun PlayerAlbumScreen(
                     .background(heroSong?.color ?: Color(0xFF535353))
             ) {
                 if (heroSong != null && !heroSong.imageUrl.isNullOrEmpty()) {
-                    AsyncImage(
-                        model = heroSong.imageUrl,
+                    ArtworkImage(
+                        url = heroSong.imageUrl,
                         contentDescription = "$album artwork",
                         contentScale = ContentScale.Crop,
                         modifier = Modifier

@@ -464,7 +464,8 @@ fun PlayerHomeScreen(
                                     title = "${rec.emoji} ${rec.name}",
                                     subtitle = rec.description,
                                     color = parseColor(rec.colorHex, Color(0xFF6C5B7B)),
-                                    imageUrl = null,
+                                    imageUrl = trendingSongs.firstOrNull { !it.imageUrl.isNullOrEmpty() }?.imageUrl
+                                        ?: songs.firstOrNull { !it.imageUrl.isNullOrEmpty() }?.imageUrl,
                                     onClick = { onMoodPlay(rec) }
                                 )
                             }
@@ -473,7 +474,7 @@ fun PlayerHomeScreen(
                                     title = "Discovery Mix",
                                     subtitle = "Fresh picks from your library and streams",
                                     color = Color(0xFF1E3264),
-                                    imageUrl = songs.firstOrNull()?.imageUrl,
+                                    imageUrl = (trendingSongs + songs).firstOrNull { !it.imageUrl.isNullOrEmpty() }?.imageUrl,
                                     onClick = {
                                         if (songs.isNotEmpty()) {
                                             actions.onPlayContext(songs.shuffled(), 0, false, "Discovery Mix")
@@ -486,7 +487,7 @@ fun PlayerHomeScreen(
                                     title = "From Your Library",
                                     subtitle = "Newest additions to your library",
                                     color = Color(0xFF503750),
-                                    imageUrl = songs.getOrNull(1)?.imageUrl,
+                                    imageUrl = (trendingSongs + songs).filter { !it.imageUrl.isNullOrEmpty() }.getOrNull(1)?.imageUrl,
                                     onClick = {
                                         if (songs.isNotEmpty()) {
                                             actions.onPlayContext(songs, 0, false, "From Your Library")
@@ -543,7 +544,7 @@ fun PlayerHomeScreen(
                                 title = "$artist Mix",
                                 subtitle = artistSongs.take(3).joinToString(", ") { it.title },
                                 color = artistSongs.first().color,
-                                imageUrl = artistSongs.first().imageUrl,
+                                imageUrl = artistSongs.firstOrNull { !it.imageUrl.isNullOrEmpty() }?.imageUrl,
                                 onClick = { actions.onPlayContext(artistSongs, 0, true, "$artist Mix") }
                             )
                         }

@@ -1,5 +1,6 @@
 package com.example.ui.player
 
+import com.example.ui.components.ArtworkImage
 import androidx.compose.foundation.background
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
@@ -62,7 +63,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
 import com.example.data.Song
 import com.example.data.UserPlaylist
 import com.example.ui.theme.LocalPlayerTheme
@@ -119,8 +119,8 @@ fun Artwork(
             fontWeight = FontWeight.Bold
         )
         if (!song.imageUrl.isNullOrEmpty()) {
-            AsyncImage(
-                model = song.imageUrl,
+            ArtworkImage(
+                url = song.imageUrl,
                 contentDescription = "Artwork for ${song.title}",
                 modifier = Modifier.fillMaxSize(),
                 contentScale = ContentScale.Crop
@@ -332,8 +332,8 @@ fun MixCard(
                 modifier = Modifier.size(44.dp)
             )
             if (!imageUrl.isNullOrEmpty()) {
-                AsyncImage(
-                    model = imageUrl,
+                ArtworkImage(
+                    url = imageUrl,
                     contentDescription = "Artwork for $title",
                     modifier = Modifier.fillMaxSize(),
                     contentScale = ContentScale.Crop

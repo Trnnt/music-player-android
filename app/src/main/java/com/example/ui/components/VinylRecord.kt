@@ -133,8 +133,8 @@ fun VinylRecord(
                     contentAlignment = Alignment.Center
                 ) {
                     if (!imageUrl.isNullOrEmpty()) {
-                        coil.compose.AsyncImage(
-                            model = imageUrl,
+                        ArtworkImage(
+                            url = imageUrl,
                             contentDescription = "Cover Art",
                             modifier = Modifier.fillMaxSize(),
                             contentScale = androidx.compose.ui.layout.ContentScale.Crop

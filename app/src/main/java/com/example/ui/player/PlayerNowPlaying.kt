@@ -5,6 +5,7 @@ import android.graphics.SurfaceTexture
 import android.media.MediaPlayer
 import android.view.Surface
 import android.view.TextureView
+import com.example.ui.components.ArtworkImage
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
@@ -105,7 +106,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
 import com.example.data.AudioVisualizerHelper
 import com.example.data.PlaybackStatus
 import com.example.data.PlaybackStore
@@ -1812,8 +1812,8 @@ private fun LivingArtworkBackground(
     val scale = 1.22f + 0.16f * p
 
     if (!song.imageUrl.isNullOrEmpty()) {
-        AsyncImage(
-            model = song.imageUrl,
+        ArtworkImage(
+            url = song.imageUrl,
             contentDescription = null,
             contentScale = ContentScale.Crop,
             modifier = Modifier

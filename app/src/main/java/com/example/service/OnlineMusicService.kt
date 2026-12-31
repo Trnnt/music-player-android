@@ -115,7 +115,7 @@ object OnlineMusicService {
                     
                     val image = item.optString("image", "")
                     val artworkUrl = if (image.isNotEmpty()) {
-                        image.replace("150x150", "500x500")
+                        image.replace("\\/", "/").replaceFirst("http://", "https://").replace("50x50", "500x500").replace("150x150", "500x500")
                     } else {
                         ""
                     }
@@ -233,7 +233,7 @@ object OnlineMusicService {
                             colorHex = beautifulColors[Math.abs(title.hashCode()) % beautifulColors.size],
                             contentUri = "jiosaavn://$encUrl",
                             duration = more.optString("duration","169").toIntOrNull() ?: 169,
-                            imageUrl = item.optString("image","").replace("150x150","500x500"),
+                            imageUrl = item.optString("image","").replace("\\/","/").replaceFirst("http://","https://").replace("50x50","500x500").replace("150x150","500x500"),
                             album = more.optString("album","")))
                     }
                 }
@@ -309,8 +309,10 @@ object OnlineMusicService {
             .sortedWith(compareBy({ it.first }, { it.second }))
             .map { it.third }
             .distinctBy { it.title.lowercase() + "|" + it.artist.lowercase() }
-        if (ranked.isNotEmpty()) artistCache[key] = ranked
-        return ranked
+        if (ranked.isNotEmpty()) { artistCache[key] = ranked; return ranked }
+        val fallback = try { searchViaAutocomplete(artist) } catch (_: Exception) { emptyList() }
+        if (fallback.isNotEmpty()) artistCache[key] = fallback
+        return fallback
     }
 
     suspend fun resolveJioSaavnUrl(encryptedUrl: String, bitrateKbps: Int = 320): String? = withContext(Dispatchers.IO) {

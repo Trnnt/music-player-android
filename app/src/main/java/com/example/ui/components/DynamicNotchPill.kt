@@ -19,7 +19,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
 import com.example.data.Song
 
 @Composable
@@ -120,8 +119,8 @@ fun DynamicNotchPill(
                         contentAlignment = Alignment.Center
                     ) {
                         if (!activeSong.imageUrl.isNullOrEmpty()) {
-                            AsyncImage(
-                                model = activeSong.imageUrl,
+                            ArtworkImage(
+                                url = activeSong.imageUrl,
                                 contentDescription = "Pill Cover Art",
                                 modifier = Modifier.fillMaxSize(),
                                 contentScale = ContentScale.Crop
