@@ -1223,6 +1223,16 @@ object MusicPlayerManager {
             if (idx - 1 >= 0) candidates.add(list[idx - 1])
         }
         val quality = _streamQualityKbps.value
+        // Also warm next-track artwork so Next never shows a blank cover.
+        appContext?.let { ctx ->
+            candidates.forEach { song ->
+                scope.launch(Dispatchers.IO) {
+                    try {
+                        com.example.ui.components.ArtworkLoader.prefetch(ctx, song.imageUrl, 500)
+                    } catch (e: Throwable) {}
+                }
+            }
+        }
         candidates.distinctBy { it.contentUri }.forEach { song ->
             val uri = song.contentUri ?: return@forEach
             if (uri.startsWith("jiosaavn://")) {

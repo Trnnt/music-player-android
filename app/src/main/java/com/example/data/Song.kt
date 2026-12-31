@@ -16,7 +16,9 @@ data class Song(
      * (MuZik "Living Canvas"). Null for almost every
      * track today — the player then animates the artwork instead.
      */
-    val canvasVideoUrl: String? = null
+    val canvasVideoUrl: String? = null,
+    /** API explicit flag; honoured by the explicit-content filter. */
+    val explicit: Boolean = false
 ) {
     val color: Color
         get() = try {

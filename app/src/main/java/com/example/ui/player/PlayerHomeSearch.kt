@@ -106,7 +106,7 @@ fun PlayerHomeScreen(
         modifier = modifier
             .fillMaxSize()
             .statusBarsPadding(),
-        contentPadding = PaddingValues(bottom = 24.dp),
+        contentPadding = PaddingValues(bottom = 120.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp)
     ) {
         item {
@@ -358,11 +358,13 @@ fun PlayerHomeScreen(
                     Spacer(Modifier.height(4.dp))
                 }
             }
-            items(quickPicks.take(5)) { song ->
-                val index = quickPicks.indexOf(song)
+            val quickShared = sharedBannerIndexes(quickPicks)
+            items(quickPicks.take(5).withIndex().toList(),
+                key = { (_, song) -> "quick-${song.id}-${song.title}" }) { (index, song) ->
                 SongRow(
                     song = song,
                     actions = actions,
+                    showArtwork = index !in quickShared,
                     onClick = {
                         actions.onPlayContext(quickPicks, index, false, "Quick picks")
                     }
@@ -459,13 +461,15 @@ fun PlayerHomeScreen(
                             contentPadding = PaddingValues(horizontal = 16.dp),
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            items(moodRecommendations) { rec ->
+                            val mixArt = (trendingSongs + songs)
+                                .mapNotNull { it.imageUrl?.takeIf { u -> u.isNotEmpty() } }
+                                .distinct()
+                            items(moodRecommendations.withIndex().toList()) { (index, rec) ->
                                 MixCard(
                                     title = "${rec.emoji} ${rec.name}",
                                     subtitle = rec.description,
                                     color = parseColor(rec.colorHex, Color(0xFF6C5B7B)),
-                                    imageUrl = trendingSongs.firstOrNull { !it.imageUrl.isNullOrEmpty() }?.imageUrl
-                                        ?: songs.firstOrNull { !it.imageUrl.isNullOrEmpty() }?.imageUrl,
+                                    imageUrl = mixArt.getOrNull(index),
                                     onClick = { onMoodPlay(rec) }
                                 )
                             }
@@ -474,7 +478,7 @@ fun PlayerHomeScreen(
                                     title = "Discovery Mix",
                                     subtitle = "Fresh picks from your library and streams",
                                     color = Color(0xFF1E3264),
-                                    imageUrl = (trendingSongs + songs).firstOrNull { !it.imageUrl.isNullOrEmpty() }?.imageUrl,
+                                    imageUrl = (trendingSongs + songs).mapNotNull { it.imageUrl?.takeIf { u -> u.isNotEmpty() } }.distinct().getOrNull(3),
                                     onClick = {
                                         if (songs.isNotEmpty()) {
                                             actions.onPlayContext(songs.shuffled(), 0, false, "Discovery Mix")
@@ -487,7 +491,7 @@ fun PlayerHomeScreen(
                                     title = "From Your Library",
                                     subtitle = "Newest additions to your library",
                                     color = Color(0xFF503750),
-                                    imageUrl = (trendingSongs + songs).filter { !it.imageUrl.isNullOrEmpty() }.getOrNull(1)?.imageUrl,
+                                    imageUrl = (trendingSongs + songs).mapNotNull { it.imageUrl?.takeIf { u -> u.isNotEmpty() } }.distinct().getOrNull(4),
                                     onClick = {
                                         if (songs.isNotEmpty()) {
                                             actions.onPlayContext(songs, 0, false, "From Your Library")
@@ -615,11 +619,13 @@ fun PlayerHomeScreen(
                     )
                 }
             }
-            items(trendingSongs.take(6)) { song ->
-                val index = trendingSongs.indexOf(song)
+            val trendingShared = sharedBannerIndexes(trendingSongs)
+            items(trendingSongs.take(6).withIndex().toList(),
+                key = { (_, song) -> "trend-${song.id}-${song.title}" }) { (index, song) ->
                 SongRow(
                     song = song,
                     actions = actions,
+                    showArtwork = index !in trendingShared,
                     onClick = {
                         actions.onPlayContext(trendingSongs, index, false, "Trending online")
                     }
@@ -630,8 +636,10 @@ fun PlayerHomeScreen(
         // Recommended songs.
         if (chip != "Mixes") {
             item { SectionTitle("Recommended for today") }
-            items(songs.take(12)) { song ->
-                SongRow(song = song, actions = actions)
+            val recommendedShared = sharedBannerIndexes(songs)
+            items(songs.take(12).withIndex().toList(),
+                key = { (_, song) -> "rec-${song.id}-${song.title}" }) { (index, song) ->
+                SongRow(song = song, actions = actions, showArtwork = index !in recommendedShared)
             }
             if (songs.isEmpty()) {
                 item {
@@ -706,6 +714,7 @@ fun PlayerSearchScreen(
     onSubmitSearch: (String) -> Unit,
     localSongs: List<Song>,
     onlineResults: List<Song>,
+    artistResults: List<com.example.service.ArtistResult> = emptyList(),
     isSearching: Boolean,
     recentSearches: List<String>,
     onClearRecentSearches: () -> Unit,
@@ -730,8 +739,9 @@ fun PlayerSearchScreen(
     }
     // Artists as entities: exact-name match pinned first so searching an
     // artist's name leads straight to their full collection page.
-    val artists = remember(combined, query) {
-        val counts = combined.map { it.artist }.filter { it.isNotBlank() }
+    val artists = remember(combined, query, artistResults) {
+        val counts = (combined.map { it.artist } + artistResults.map { it.name })
+            .filter { it.isNotBlank() }
             .groupingBy { it }.eachCount()
         counts.keys.sortedWith(
             compareBy<String> { artist ->
@@ -751,7 +761,7 @@ fun PlayerSearchScreen(
         modifier = modifier
             .fillMaxSize()
             .statusBarsPadding(),
-        contentPadding = PaddingValues(bottom = 24.dp),
+        contentPadding = PaddingValues(bottom = 120.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         item {
@@ -938,8 +948,10 @@ fun PlayerSearchScreen(
             }
             if (filter == "Artists" || (filter == "All" && artists.isNotEmpty())) {
                 item { SectionTitle("Artists") }
-                items(artists.take(if (filter == "All") 4 else 30)) { artist ->
-                    val artistSong = combined.firstOrNull { it.artist == artist }
+                items(artists.take(if (filter == "All") 4 else 30),
+                    key = { "artist-$it" }) { artist ->
+                    val artistImage = artistResults
+                        .firstOrNull { it.name.equals(artist, ignoreCase = true) }?.imageUrl
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -947,21 +959,7 @@ fun PlayerSearchScreen(
                             .padding(horizontal = 16.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        if (artistSong != null) {
-                            Box(modifier = Modifier.clip(CircleShape)) {
-                                Artwork(song = artistSong, size = 56.dp, corner = 28.dp)
-                            }
-                        } else {
-                            Box(
-                                modifier = Modifier
-                                    .size(56.dp)
-                                    .clip(CircleShape)
-                                    .background(theme.surface),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(Icons.Rounded.Person, contentDescription = null, tint = theme.textSecondary)
-                            }
-                        }
+                        ArtistAvatar(name = artist, imageUrl = artistImage, size = 56.dp)
                         Spacer(Modifier.width(14.dp))
                         Column {
                             Text(artist, color = theme.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.Medium)
@@ -978,15 +976,16 @@ fun PlayerSearchScreen(
             }
             if (filter == "All" || filter == "Songs") {
                 if (combined.isNotEmpty()) item { SectionTitle("Songs") }
-                items(combined) { song ->
+                val searchShared = sharedBannerIndexes(combined)
+                items(combined.withIndex().toList(),
+                    key = { (_, song) -> "search-${song.id}-${song.title}" }) { (index, song) ->
                     SongRow(
                         song = song,
                         actions = actions,
+                        showArtwork = index !in searchShared,
                         onClick = {
                             onSubmitSearch(query)
-                            actions.onPlayContext(
-                                combined, combined.indexOf(song), false, "Search"
-                            )
+                            actions.onPlayContext(combined, index, false, "Search")
                         }
                     )
                 }

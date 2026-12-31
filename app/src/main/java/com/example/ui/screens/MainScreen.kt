@@ -173,6 +173,7 @@ fun MainScreen(
     val downloadStates by viewModel.downloadStates.collectAsState()
     val searchQuery by viewModel.searchQuery.collectAsState()
     val onlineResults by viewModel.onlineSearchResults.collectAsState()
+    val artistResults by viewModel.artistResults.collectAsState()
     val isOnlineSearching by viewModel.isOnlineSearching.collectAsState()
     val moodGreeting by viewModel.moodGreeting.collectAsState()
     val moodRecommendations by viewModel.moodRecommendations.collectAsState()
@@ -550,8 +551,16 @@ fun MainScreen(
                                 likedCount = likedSongs.size,
                                 playlistCount = playlists.size,
                                 recentlyPlayedCount = recentlyPlayed.size,
-                                listeningSummary = remember {
-                                    UserHabitTracker.getListeningProfileSummary(context)
+                                listeningSummary = remember(recentlyPlayed.size) {
+                                    val summary =
+                                        UserHabitTracker.getListeningProfileSummary(context)
+                                    if (recentlyPlayed.isNotEmpty() &&
+                                        summary.startsWith("No previous")
+                                    ) {
+                                        "You've played ${recentlyPlayed.size} " +
+                                            "song${if (recentlyPlayed.size == 1) "" else "s"} " +
+                                            "recently. Great Sage is learning your taste."
+                                    } else summary
                                 },
                                 onBack = { destination = null },
                                 onOpenFirebase = { showFirebaseConfig = true },
@@ -706,7 +715,7 @@ fun MainScreen(
                                     },
                                     trendingSongs = trendingSongs,
                                     isTrendingLoading = isTrendingLoading,
-                                    onRefreshTrending = { viewModel.fetchTrending() },
+                                    onRefreshTrending = { viewModel.fetchTrending(force = true) },
                                     isLoggedIn = userEmail != null,
                                     onOpenLogin = { showFirebaseConfig = true },
                                     likedSongs = likedSongs,
@@ -760,6 +769,7 @@ fun MainScreen(
                                     },
                                     localSongs = songsList,
                                     onlineResults = onlineResults,
+                                    artistResults = artistResults,
                                     isSearching = isOnlineSearching,
                                     recentSearches = recentSearches,
                                     onClearRecentSearches = {

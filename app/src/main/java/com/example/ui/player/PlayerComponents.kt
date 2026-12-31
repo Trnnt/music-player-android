@@ -94,14 +94,30 @@ fun greetingForNow(): String = when (Calendar.getInstance().get(Calendar.HOUR_OF
     else -> "Good night"
 }
 
+/** Distinct fallback palette: every song/artist gets its own colour. */
+val FallbackPalette = listOf(
+    Color(0xFF1DB954), Color(0xFF6C5B7B), Color(0xFFC0392B), Color(0xFF2471A3),
+    Color(0xFFB7950B), Color(0xFF117A65), Color(0xFF7D3C98), Color(0xFFCA6F1E),
+    Color(0xFF2E86C1), Color(0xFF229954), Color(0xFFA93226), Color(0xFF616A6B)
+)
+
+fun fallbackColor(name: String): Color =
+    FallbackPalette[com.example.data.ArtworkPolicy.paletteIndex(name, FallbackPalette.size)]
+
+/** Indexes in [songs] whose banner already appeared — render initials. */
+fun sharedBannerIndexes(songs: List<Song>): Set<Int> =
+    com.example.data.ArtworkPolicy.sharedBannerIndexes(songs.map { it.imageUrl })
+
 @Composable
 fun Artwork(
     song: Song,
     size: Dp,
     corner: Dp = 4.dp,
     modifier: Modifier = Modifier,
-    fillWidth: Boolean = false
+    fillWidth: Boolean = false,
+    showImage: Boolean = true
 ) {
+    val base = fallbackColor(song.title + song.artist)
     Box(
         modifier = modifier
             .then(
@@ -109,7 +125,7 @@ fun Artwork(
                 else Modifier.size(size)
             )
             .clip(RoundedCornerShape(corner))
-            .background(song.color),
+            .background(Brush.linearGradient(listOf(base, base.copy(alpha = 0.45f)))),
         contentAlignment = Alignment.Center
     ) {
         Text(
@@ -118,12 +134,46 @@ fun Artwork(
             fontSize = (size.value / 3).sp,
             fontWeight = FontWeight.Bold
         )
-        if (!song.imageUrl.isNullOrEmpty()) {
+        if (showImage && !song.imageUrl.isNullOrEmpty()) {
             ArtworkImage(
                 url = song.imageUrl,
                 contentDescription = "Artwork for ${song.title}",
                 modifier = Modifier.fillMaxSize(),
-                contentScale = ContentScale.Crop
+                contentScale = ContentScale.Crop,
+                targetPx = if (fillWidth || size > 100.dp) 500 else 150
+            )
+        }
+    }
+}
+
+/**
+ * Artist avatar: real artist photo when the API provides one, otherwise
+ * a distinct initials disc in that artist's own colour. Never a song or
+ * album banner (that was the same-gold-image-on-every-artist bug).
+ */
+@Composable
+fun ArtistAvatar(name: String, imageUrl: String?, size: Dp = 56.dp, modifier: Modifier = Modifier) {
+    val base = fallbackColor(name)
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(CircleShape)
+            .background(Brush.linearGradient(listOf(base, base.copy(alpha = 0.5f)))),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = com.example.data.ArtworkPolicy.initialsFor(name),
+            color = Color.White,
+            fontSize = (size.value / 2.6f).sp,
+            fontWeight = FontWeight.Bold
+        )
+        if (!imageUrl.isNullOrEmpty()) {
+            ArtworkImage(
+                url = imageUrl,
+                contentDescription = "Photo of $name",
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop,
+                targetPx = 150
             )
         }
     }
@@ -228,18 +278,29 @@ fun SongRow(
     modifier: Modifier = Modifier,
     subtitle: String? = null,
     onClick: (() -> Unit)? = null,
-    trailing: (@Composable () -> Unit)? = null
+    trailing: (@Composable () -> Unit)? = null,
+    /** False when this row's banner already appeared in the list. */
+    showArtwork: Boolean = true
 ) {
     val theme = LocalPlayerTheme.current
     val active = actions.isActive(song)
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .clickable { if (onClick != null) onClick() else actions.onPlay(song) }
+            .clickable {
+                if (com.example.data.AppSettings.haptics(context)) {
+                    haptics.performHapticFeedback(
+                        androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove
+                    )
+                }
+                if (onClick != null) onClick() else actions.onPlay(song)
+            }
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Artwork(song = song, size = 52.dp)
+        Artwork(song = song, size = 52.dp, showImage = showArtwork)
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(

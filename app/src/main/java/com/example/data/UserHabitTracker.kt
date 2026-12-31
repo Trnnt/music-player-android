@@ -69,10 +69,13 @@ object UserHabitTracker {
 
     fun getListeningProfile(context: Context): Map<String, Int> {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        // Must include every category getSongCategory can return —
+        // "General" was missing, so most plays never showed in the
+        // profile summary ("No previous songs" next to 8 recent plays).
         val categories = listOf(
-            "Chill", "Acoustic", "Bright", "Retro", "Dark", 
-            "Melancholy", "Cinematic", "Energetic", "Cosmic", 
-            "Cyberpunk", "Ambient", "Jazz"
+            "General", "Chill", "Acoustic", "Energetic", "Ambient",
+            "Bright", "Retro", "Dark", "Melancholy", "Cinematic",
+            "Cosmic", "Cyberpunk", "Jazz"
         )
         return categories.associateWith { prefs.getInt("play_count_$it", 0) }
     }

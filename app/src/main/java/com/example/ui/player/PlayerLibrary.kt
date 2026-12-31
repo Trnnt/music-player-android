@@ -146,7 +146,7 @@ fun PlayerLibraryScreen(
         modifier = modifier
             .fillMaxSize()
             .statusBarsPadding(),
-        contentPadding = PaddingValues(bottom = 24.dp),
+        contentPadding = PaddingValues(bottom = 120.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         item {
@@ -321,8 +321,7 @@ fun PlayerLibraryScreen(
                 }
             }
             "Artists" -> {
-                items(artists) { artist ->
-                    val artistSong = songs.firstOrNull { it.artist == artist }
+                items(artists, key = { "lib-artist-$it" }) { artist ->
                     LibraryRow(
                         title = artist,
                         subtitle = buildString {
@@ -331,21 +330,7 @@ fun PlayerLibraryScreen(
                             if (count > 0) append(" · $count songs")
                             if (followedArtists.contains(artist)) append(" · Following")
                         },
-                        artwork = {
-                            if (artistSong != null) {
-                                Artwork(artistSong, 64.dp, corner = 32.dp)
-                            } else {
-                                Box(
-                                    modifier = Modifier
-                                        .size(64.dp)
-                                        .clip(CircleShape)
-                                        .background(theme.surface),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(Icons.Rounded.Person, contentDescription = null, tint = theme.textSecondary)
-                                }
-                            }
-                        },
+                        artwork = { ArtistAvatar(name = artist, imageUrl = null, size = 64.dp) },
                         onClick = { onOpenArtist(artist) }
                     )
                 }
@@ -413,8 +398,10 @@ fun PlayerLibraryScreen(
                         }
                     )
                 }
-                items(downloadedSongs) { song ->
-                    SongRow(song = song, actions = actions)
+                val downloadedShared = sharedBannerIndexes(downloadedSongs)
+                items(downloadedSongs.withIndex().toList(),
+                    key = { (_, song) -> "dl-${song.id}-${song.title}" }) { (index, song) ->
+                    SongRow(song = song, actions = actions, showArtwork = index !in downloadedShared)
                 }
                 if (downloadedSongs.isEmpty()) {
                     item {
@@ -509,7 +496,7 @@ fun PlayerPlaylistScreen(
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = 24.dp)
+        contentPadding = PaddingValues(bottom = 120.dp)
     ) {
         item {
             Column(
@@ -601,8 +588,10 @@ fun PlayerPlaylistScreen(
                 )
             }
         } else {
-            items(songs) { song ->
-                SongRow(song = song, actions = rowActions)
+            val playlistShared = sharedBannerIndexes(songs)
+            items(songs.withIndex().toList(),
+                key = { (_, song) -> "pl-${song.id}-${song.title}" }) { (index, song) ->
+                SongRow(song = song, actions = rowActions, showArtwork = index !in playlistShared)
             }
             item {
                 Row(
@@ -684,7 +673,7 @@ fun PlayerArtistScreen(
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = 24.dp)
+        contentPadding = PaddingValues(bottom = 120.dp)
     ) {
         item {
             // Full-bleed hero with slow Living motion (reference: Apple /
@@ -693,29 +682,20 @@ fun PlayerArtistScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(360.dp)
-                    .background(heroSong?.color ?: Color(0xFF535353))
-            ) {
-                if (heroSong != null && !heroSong.imageUrl.isNullOrEmpty()) {
-                    val drift = remember(artist) { Animatable(0f) }
-                    LaunchedEffect(artist) {
-                        while (true) {
-                            drift.animateTo(1f, tween(16_000, easing = LinearEasing))
-                            drift.animateTo(0f, tween(16_000, easing = LinearEasing))
-                        }
-                    }
-                    ArtworkImage(
-                        url = heroSong.imageUrl,
-                        contentDescription = "$artist artwork",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .graphicsLayer {
-                                val p = drift.value
-                                scaleX = 1.12f + 0.10f * p
-                                scaleY = 1.12f + 0.10f * p
-                                translationY = 18f - 36f * p
-                            }
+                    .background(
+                        Brush.linearGradient(
+                            listOf(fallbackColor(artist), theme.background)
+                        )
                     )
+            ) {
+                // Distinct artist identity — never a song/album banner
+                // stretched as a fake artist photo.
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .padding(bottom = 72.dp)
+                ) {
+                    ArtistAvatar(name = artist, imageUrl = null, size = 132.dp)
                 }
                 Box(
                     modifier = Modifier
@@ -895,7 +875,8 @@ fun PlayerArtistScreen(
                 SectionTitle("Popular")
                 Spacer(Modifier.height(8.dp))
             }
-            itemsIndexed(allSongs.take(10)) { index, song ->
+            val popularShared = sharedBannerIndexes(allSongs.take(10))
+            itemsIndexed(allSongs.take(10), key = { _, song -> "pop-${song.id}-${song.title}" }) { index, song ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         "${index + 1}",
@@ -908,6 +889,7 @@ fun PlayerArtistScreen(
                         SongRow(
                             song = song,
                             actions = actions,
+                            showArtwork = index !in popularShared,
                             onClick = {
                                 actions.onPlayContext(
                                     allSongs, allSongs.indexOf(song), false, artist
@@ -945,14 +927,15 @@ fun PlayerArtistScreen(
                 SectionTitle("All songs")
                 Spacer(Modifier.height(8.dp))
             }
-            items(allSongs) { song ->
+            val allShared = sharedBannerIndexes(allSongs)
+            items(allSongs.withIndex().toList(),
+                key = { (_, song) -> "all-${song.id}-${song.title}" }) { (index, song) ->
                 SongRow(
                     song = song,
                     actions = actions,
+                    showArtwork = index !in allShared,
                     onClick = {
-                        actions.onPlayContext(
-                            allSongs, allSongs.indexOf(song), false, artist
-                        )
+                        actions.onPlayContext(allSongs, index, false, artist)
                     }
                 )
             }
@@ -977,7 +960,7 @@ fun PlayerAlbumScreen(
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = 24.dp)
+        contentPadding = PaddingValues(bottom = 120.dp)
     ) {
         item {
             // Hero treatment matching the artist page.
@@ -1104,7 +1087,8 @@ fun PlayerAlbumScreen(
                 )
             }
         }
-        itemsIndexed(songs) { index, song ->
+        val albumShared = sharedBannerIndexes(songs)
+        itemsIndexed(songs, key = { _, song -> "album-${song.id}-${song.title}" }) { index, song ->
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     "${index + 1}",
@@ -1117,7 +1101,7 @@ fun PlayerAlbumScreen(
                     SongRow(
                         song = song,
                         actions = actions,
-                        subtitle = artist,
+                        showArtwork = index !in albumShared,
                         onClick = {
                             actions.onPlayContext(songs, index, false, album)
                         }
@@ -1138,351 +1122,4 @@ fun PlayerAlbumScreen(
 }
 
 
-// ---------------------------------------------------------------------------
-// Profile / Settings
-// ---------------------------------------------------------------------------
-
-@Composable
-fun PlayerProfileScreen(
-    userEmail: String?,
-    firebaseStatus: String,
-    themeName: String,
-    sleepTimerRemainingSeconds: Int,
-    likedCount: Int,
-    playlistCount: Int,
-    recentlyPlayedCount: Int,
-    listeningSummary: String,
-    onBack: () -> Unit,
-    onOpenFirebase: () -> Unit,
-    onOpenTheme: () -> Unit,
-    onOpenEqualizer: () -> Unit,
-    onOpenSleepTimer: () -> Unit,
-    onOpenVoice: () -> Unit,
-    onOpenGreatSage: () -> Unit,
-    streamQualityKbps: Int = 320,
-    onSetStreamQuality: (Int) -> Unit = {},
-    bridgeStatus: String = "Off",
-    onOpenBridge: () -> Unit = {},
-    modifier: Modifier = Modifier
-) {
-    val theme = LocalPlayerTheme.current
-    LazyColumn(
-        modifier = modifier
-            .fillMaxSize()
-            .statusBarsPadding(),
-        contentPadding = PaddingValues(bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
-        item {
-            Column(modifier = Modifier.padding(horizontal = 16.dp)) {
-                IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
-                    Icon(Icons.Rounded.ArrowBack, contentDescription = "Back", tint = theme.textPrimary)
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier
-                            .size(72.dp)
-                            .clip(CircleShape)
-                            .background(theme.primary),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            (userEmail?.firstOrNull()?.uppercase() ?: "N"),
-                            color = Color.Black,
-                            fontSize = 30.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                    Spacer(Modifier.width(16.dp))
-                    Column {
-                        Text(
-                            userEmail ?: "MuZik listener",
-                            color = theme.textPrimary,
-                            fontSize = 20.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            "Great Sage Audio · Free plan",
-                            color = theme.textSecondary,
-                            fontSize = 13.sp
-                        )
-                    }
-                }
-                Spacer(Modifier.height(20.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-                    ProfileStat(likedCount.toString(), "Liked songs")
-                    ProfileStat(playlistCount.toString(), "Playlists")
-                    ProfileStat(recentlyPlayedCount.toString(), "Recently played")
-                }
-                Spacer(Modifier.height(16.dp))
-                Text(
-                    listeningSummary,
-                    color = theme.textSecondary,
-                    fontSize = 13.sp
-                )
-                Spacer(Modifier.height(20.dp))
-                Text(
-                    "Settings",
-                    color = theme.textPrimary,
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-        }
-        item {
-            MenuItemRow(
-                icon = Icons.Rounded.Cast,
-                label = "Bridge Anywhere & LAN — $bridgeStatus",
-                onClick = onOpenBridge
-            )
-        }
-        item {
-            // Living Canvas background mode, also in Sage Tools on the
-            // player; surfaced here so it is findable without playing.
-            val context = LocalContext.current
-            var canvasMode by remember {
-                mutableStateOf(com.example.data.PlaybackStore.loadBackgroundMode(context))
-            }
-            Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp)) {
-                Text(
-                    "Living Canvas background",
-                    color = theme.textPrimary,
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Text(
-                    "Moving artwork (or the track's canvas video) behind " +
-                        "Now Playing. Also in Sage Tools while a song plays.",
-                    color = theme.textSecondary,
-                    fontSize = 13.sp,
-                    lineHeight = 18.sp
-                )
-                Spacer(Modifier.height(12.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("LIVING" to "Living", "STILL" to "Still", "OFF" to "Off")
-                        .forEach { (mode, label) ->
-                            val selected = canvasMode == mode
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(20.dp))
-                                    .background(if (selected) theme.primary else theme.surface)
-                                    .clickable {
-                                        canvasMode = mode
-                                        com.example.data.PlaybackStore
-                                            .saveBackgroundMode(context, mode)
-                                    }
-                                    .semantics {
-                                        contentDescription = "Living Canvas $label"
-                                    }
-                                    .padding(horizontal = 16.dp, vertical = 10.dp)
-                            ) {
-                                Text(
-                                    label,
-                                    color = if (selected) Color.Black else theme.textPrimary,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                        }
-                }
-            }
-        }
-        item {
-            // Floating song popup: optional, off by default. Needs the
-            // system "Display over other apps" permission, granted by the
-            // user on the system screen — never assumed.
-            val context = LocalContext.current
-            var popupEnabled by remember {
-                mutableStateOf(
-                    com.example.service.FloatingSongPopup.isEnabled(context)
-                )
-            }
-            var popupPermitted by remember {
-                mutableStateOf(
-                    com.example.service.FloatingSongPopup
-                        .hasOverlayPermission(context)
-                )
-            }
-            Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            "Floating song popup",
-                            color = theme.textPrimary,
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Text(
-                            "When the song changes while you use other apps, " +
-                                "a small popup shows the new song for a few " +
-                                "seconds. Tap it to open MuZik.",
-                            color = theme.textSecondary,
-                            fontSize = 13.sp
-                        )
-                    }
-                    Switch(
-                        checked = popupEnabled,
-                        onCheckedChange = { enabled ->
-                            popupEnabled = enabled
-                            com.example.service.FloatingSongPopup
-                                .setEnabled(context, enabled)
-                            popupPermitted = com.example.service
-                                .FloatingSongPopup.hasOverlayPermission(context)
-                            if (enabled && !popupPermitted) {
-                                com.example.service.FloatingSongPopup
-                                    .openOverlayPermissionSettings(context)
-                            }
-                        }
-                    )
-                }
-                if (popupEnabled && !popupPermitted) {
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        "Permission needed: allow \"Display over other apps\" " +
-                            "for MuZik, then come back here.",
-                        color = theme.primary,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.clickable {
-                            com.example.service.FloatingSongPopup
-                                .openOverlayPermissionSettings(context)
-                        }
-                    )
-                }
-            }
-        }
-        item {
-            MenuItemRow(
-                icon = Icons.Rounded.CloudSync,
-                label = "Account & cloud sync — $firebaseStatus",
-                onClick = onOpenFirebase
-            )
-        }
-        item {
-            MenuItemRow(
-                icon = Icons.Rounded.Palette,
-                label = "Theme — $themeName",
-                onClick = onOpenTheme
-            )
-        }
-        item {
-            MenuItemRow(
-                icon = Icons.Rounded.GraphicEq,
-                label = "Equalizer & audio effects",
-                onClick = onOpenEqualizer
-            )
-        }
-        item {
-            MenuItemRow(
-                icon = Icons.Rounded.Bedtime,
-                label = if (sleepTimerRemainingSeconds > 0) {
-                    "Sleep timer — ${formatDuration(sleepTimerRemainingSeconds)} left"
-                } else {
-                    "Sleep timer"
-                },
-                onClick = onOpenSleepTimer
-            )
-        }
-        item {
-            MenuItemRow(
-                icon = Icons.Rounded.Mic,
-                label = "Voice assistant",
-                onClick = onOpenVoice
-            )
-        }
-        item {
-            MenuItemRow(
-                icon = Icons.Rounded.AutoAwesome,
-                label = "Great Sage analyzer",
-                onClick = onOpenGreatSage
-            )
-        }
-        item {
-            // Crash/error log: stored only on this device; shared only
-            // when the user taps and picks a destination.
-            val context = LocalContext.current
-            val hasLog = remember { com.example.data.CrashLog.hasEntries(context) }
-            MenuItemRow(
-                icon = Icons.Rounded.Share,
-                label = if (hasLog) "Share crash log" else "Crash log — no crashes logged",
-                onClick = {
-                    if (hasLog) {
-                        context.startActivity(
-                            android.content.Intent.createChooser(
-                                com.example.data.CrashLog.shareIntent(context),
-                                "Share MuZik crash log"
-                            )
-                        )
-                    }
-                }
-            )
-        }
-        item {
-            Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp)) {
-                Text(
-                    "Online streaming quality",
-                    color = theme.textPrimary,
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Text(
-                    "Applies to online songs from the next track you play. " +
-                        "Higher quality uses more data.",
-                    color = theme.textSecondary,
-                    fontSize = 13.sp
-                )
-                Spacer(Modifier.height(12.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(96 to "Data saver · 96k", 160 to "Normal · 160k", 320 to "High · 320k")
-                        .forEach { (kbps, label) ->
-                            val selected = streamQualityKbps == kbps
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(20.dp))
-                                    .background(
-                                        if (selected) theme.primary else theme.surface
-                                    )
-                                    .clickable { onSetStreamQuality(kbps) }
-                                    .semantics {
-                                        contentDescription = "Streaming quality $label"
-                                    }
-                                    .padding(horizontal = 14.dp, vertical = 10.dp)
-                            ) {
-                                Text(
-                                    label,
-                                    color = if (selected) Color.Black else theme.textPrimary,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                        }
-                }
-            }
-        }
-        item {
-            Row(
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(Icons.Rounded.Favorite, contentDescription = null, tint = theme.primary, modifier = Modifier.size(20.dp))
-                Spacer(Modifier.width(10.dp))
-                Text(
-                    "MuZik · Great Sage Audio · Developed by Nishant Kumar · v" + com.nishantkumar.muzik.BuildConfig.VERSION_NAME,
-                    color = theme.textSecondary,
-                    fontSize = 12.sp
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun ProfileStat(value: String, label: String) {
-    val theme = LocalPlayerTheme.current
-    Column {
-        Text(value, color = theme.textPrimary, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-        Text(label, color = theme.textSecondary, fontSize = 12.sp)
-    }
-}
+// Profile / Settings lives in PlayerSettings.kt (v1.9.0 redesign).

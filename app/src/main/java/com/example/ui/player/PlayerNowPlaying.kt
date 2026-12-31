@@ -437,7 +437,10 @@ fun PlayerNowPlaying(
         LivingCanvasBackground(
             song = song,
             isPlaying = isPlaying,
-            mode = backgroundMode
+            // Reduce-motion setting (v1.9.0) forces still artwork.
+            mode = if (com.example.data.AppSettings.reduceMotion(context) &&
+                backgroundMode == "LIVING"
+            ) "STILL" else backgroundMode
         )
         Column(
             modifier = Modifier

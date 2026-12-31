@@ -184,13 +184,17 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
     private val _isTrendingLoading = MutableStateFlow(false)
     val isTrendingLoading = _isTrendingLoading.asStateFlow()
 
-    fun fetchTrending() {
+    fun fetchTrending(force: Boolean = false) {
         if (_isTrendingLoading.value) return
+        // Already loaded: tab returns must not refetch (v1.9.0 speed).
+        if (!force && _trendingSongs.value.isNotEmpty()) return
         _isTrendingLoading.value = true
         viewModelScope.launch {
             try {
-                _trendingSongs.value =
-                    OnlineMusicService.searchSongs("trending songs").take(10)
+                _trendingSongs.value = OnlineMusicService.searchSongs(
+                    "trending songs",
+                    hideExplicit = com.example.data.AppSettings.explicitFilter(getApplication())
+                ).take(10)
             } catch (t: Throwable) {
                 Log.e("MusicPlayerVM", "Trending fetch failed", t)
             } finally {
@@ -201,7 +205,14 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
 
     private var searchJob: Job? = null
 
+    private val _artistResults =
+        MutableStateFlow<List<com.example.service.ArtistResult>>(emptyList())
+    val artistResults = _artistResults.asStateFlow()
+
     init {
+        try { OnlineMusicService.init(application) } catch (t: Throwable) {
+            Log.e("MusicPlayerVM", "Online cache init failed", t)
+        }
         // Startup must never crash the app: each step isolated (v1.8.3 crash fix)
         try { MusicPlayerManager.initialize(application) } catch (t: Throwable) { Log.e("MusicPlayerVM","Player init failed",t) }
         try { initializeFirebase(application) } catch (t: Throwable) { Log.e("Firebase","Init failed, guest mode",t); _isFirebaseEnabled.value=false }
@@ -224,17 +235,24 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
                 searchJob?.cancel()
                 if (query.isBlank()) {
                     _onlineSearchResults.value = emptyList()
+                    _artistResults.value = emptyList()
                     _isOnlineSearching.value = false
                 } else {
                     searchJob = launch {
                         _isOnlineSearching.value = true
-                        delay(600) // debounce API requests
+                        delay(350) // debounce; stale jobs are cancelled above
                         try {
-                            val results = OnlineMusicService.searchSongs(query)
-                            _onlineSearchResults.value = results
+                            val bundle = OnlineMusicService.searchBundle(
+                                query,
+                                hideExplicit = com.example.data.AppSettings
+                                    .explicitFilter(getApplication())
+                            )
+                            _onlineSearchResults.value = bundle.songs
+                            _artistResults.value = bundle.artists
                         } catch (t: Throwable) {
+                            // Keep previous results on screen instead of
+                            // blanking the list on a flaky connection.
                             Log.e("MusicPlayerVM", "Failed fetching online music matches", t)
-                            _onlineSearchResults.value = emptyList()
                         } finally {
                             _isOnlineSearching.value = false
                         }
@@ -354,6 +372,23 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun downloadSong(context: Context, song: Song) {
+        if (com.example.data.AppSettings.wifiOnlyDownloads(context)) {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE)
+                as? android.net.ConnectivityManager
+            val caps = cm?.getNetworkCapabilities(cm.activeNetwork)
+            val onWifi = caps?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) == true ||
+                caps?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET) == true
+            if (!onWifi) {
+                try {
+                    android.widget.Toast.makeText(
+                        context,
+                        "Wi-Fi only downloads is on — connect to Wi-Fi to download.",
+                        android.widget.Toast.LENGTH_LONG
+                    ).show()
+                } catch (t: Throwable) {}
+                return
+            }
+        }
         if (com.nishantkumar.muzik.BuildConfig.STORE_SAFE_MODE) {
             try {
                 android.widget.Toast.makeText(context, "Downloads are disabled in store-safe mode.", android.widget.Toast.LENGTH_SHORT).show()
