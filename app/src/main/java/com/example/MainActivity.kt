@@ -8,6 +8,8 @@ import androidx.activity.enableEdgeToEdge
 import com.example.ui.theme.MyApplicationTheme
 import com.example.ui.screens.MainScreen
 import com.example.data.MusicPlayerManager
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.unit.dp
 
 class MainActivity : ComponentActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
@@ -24,9 +26,30 @@ class MainActivity : ComponentActivity() {
     }
 
     handleIntent(intent)
-    setContent {
-      MyApplicationTheme {
-        MainScreen()
+    try {
+      setContent {
+        MyApplicationTheme {
+          MainScreen()
+        }
+      }
+    } catch (t: Throwable) {
+      // Safe-mode fallback: never die on open without a visible screen.
+      com.example.data.CrashLog.log(this, "STARTUP SAFE MODE", t)
+      setContent {
+        MyApplicationTheme {
+          androidx.compose.material3.Surface {
+            androidx.compose.foundation.layout.Column(
+              modifier = androidx.compose.ui.Modifier.padding(24.dp),
+              verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp)
+            ) {
+              androidx.compose.material3.Text("MuZik safe mode")
+              androidx.compose.material3.Text("Startup hit a problem. Your music and data are safe. Share the crash log from Profile after reopening, or restart the app.")
+              androidx.compose.material3.Button(onClick = { recreate() }) {
+                androidx.compose.material3.Text("Retry")
+              }
+            }
+          }
+        }
       }
     }
   }
