@@ -7,15 +7,15 @@ plugins {
 }
 
 android {
-  namespace = "com.example"
+  namespace = "com.nishantkumar.muzik"
   compileSdk { version = release(36) { minorApiLevel = 1 } }
 
   defaultConfig {
-    applicationId = "com.aistudio.greatsageaudio.knqzwp"
+    applicationId = "com.nishantkumar.muzik"
     minSdk = 24
     targetSdk = 36
-    versionCode = 11
-    versionName = "1.7.1"
+    versionCode = 12
+    versionName = "1.8"
     // Store-safe mode (Play Store build): local library + Bridge + player
     // only; unlicensed catalog streaming/downloads compiled off.
     // Build with: ./gradlew bundleRelease -PmuzikStoreSafe=true
@@ -31,18 +31,23 @@ android {
       isMinifyEnabled = true
       isShrinkResources = true
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-      // Release signing: uses env vars when set (CI/CD), otherwise unsigned
+      // Release signing (Phase 4): permanent upload keystore via env vars.
+      // CI decodes MUZIK_KEYSTORE_BASE64 secret and exports KEYSTORE_PATH,
+      // MUZIK_KEYSTORE_PASSWORD, MUZIK_KEY_ALIAS, MUZIK_KEY_PASSWORD.
+      // Without them: debug-key fallback with loud log, NOT for distribution.
       val keystorePath = System.getenv("KEYSTORE_PATH")
-      val storePass = System.getenv("STORE_PASSWORD")
-      val keyPass = System.getenv("KEY_PASSWORD")
+      val storePass = System.getenv("MUZIK_KEYSTORE_PASSWORD") ?: System.getenv("STORE_PASSWORD")
+      val keyPass = System.getenv("MUZIK_KEY_PASSWORD") ?: System.getenv("KEY_PASSWORD")
       if (keystorePath != null && storePass != null && keyPass != null) {
         signingConfig = signingConfigs.create("release").apply {
           storeFile = file(keystorePath)
           storePassword = storePass
-          keyAlias = System.getenv("KEY_ALIAS") ?: "upload"
+          keyAlias = System.getenv("MUZIK_KEY_ALIAS") ?: System.getenv("KEY_ALIAS") ?: "muzik-upload"
           keyPassword = keyPass
         }
+        println("MuZik: release signed with permanent upload keystore")
       } else {
+        println("MuZik WARNING: no release keystore env vars - debug-signed, do not distribute")
         signingConfig = signingConfigs.getByName("debug")
       }
     }

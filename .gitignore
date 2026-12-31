@@ -16,3 +16,9 @@
 local.properties
 .env
 debug.keystore
+
+# Signing secrets - NEVER commit
+*.jks
+*.keystore
+!debug.keystore
+keystore.properties

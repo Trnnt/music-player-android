@@ -227,3 +227,11 @@ Current UI/layout/colors kept by owner decision. Polish within it:
 - Feature audit: removed 5 unreachable duplicate/demo component
   files (~1,800 lines: old BottomNav/MiniPlayer/NowPlaying/SongList
   and the SkiperThemeToggles playground). All working features kept.
+
+## Phase 4 — Launch pack (v1.8, 2026-12-31)
+Package/applicationId renamed to com.nishantkumar.muzik (installs as
+new app). Permanent upload keystore generated (CN=Nishant Kumar), secrets in
+GitHub Actions only, never in repo. RECORD_AUDIO removed; READ_EXTERNAL_STORAGE
+capped at API 32. Privacy policy bridge-web/privacy.html; Play listing +
+data-safety + key-exposure mitigation in docs/PLAY_LISTING.md; CI workflow
+with signing + unit tests in docs/WORKFLOW-build-apk.yml (user paste).

@@ -40,7 +40,7 @@ object OnlineMusicService {
 
     suspend fun searchSongs(query: String): List<Song> = withContext(Dispatchers.IO) {
         // Store-safe build: no unlicensed third-party catalog streaming.
-        if (com.example.BuildConfig.STORE_SAFE_MODE) return@withContext emptyList()
+        if (com.nishantkumar.muzik.BuildConfig.STORE_SAFE_MODE) return@withContext emptyList()
         if (query.isBlank()) return@withContext emptyList()
         
         try {

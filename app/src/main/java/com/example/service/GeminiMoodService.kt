@@ -2,7 +2,7 @@ package com.example.service
 
 import android.content.Context
 import android.util.Log
-import com.example.BuildConfig
+import com.nishantkumar.muzik.BuildConfig
 import com.example.data.Song
 import com.example.data.MusicPlayerManager
 import com.example.data.UserHabitTracker

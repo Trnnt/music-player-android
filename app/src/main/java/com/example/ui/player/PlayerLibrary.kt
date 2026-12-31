@@ -1469,7 +1469,7 @@ fun PlayerProfileScreen(
                 Icon(Icons.Rounded.Favorite, contentDescription = null, tint = theme.primary, modifier = Modifier.size(20.dp))
                 Spacer(Modifier.width(10.dp))
                 Text(
-                    "MuZik · Great Sage Audio · Developed by Nishant Kumar · v" + com.example.BuildConfig.VERSION_NAME,
+                    "MuZik · Great Sage Audio · Developed by Nishant Kumar · v" + com.nishantkumar.muzik.BuildConfig.VERSION_NAME,
                     color = theme.textSecondary,
                     fontSize = 12.sp
                 )

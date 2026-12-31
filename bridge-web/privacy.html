@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MuZik — Privacy Policy</title>
+<style>body{font-family:system-ui,sans-serif;max-width:720px;margin:2rem auto;padding:0 1rem;line-height:1.6;color:#1a1a1a}h1{font-size:1.6rem}h2{font-size:1.15rem;margin-top:1.6rem}</style>
+</head><body>
+<h1>MuZik (Great Sage Audio) — Privacy Policy</h1>
+<p><strong>Developer:</strong> Nishant Kumar. <strong>Last updated:</strong> 31 December 2026.</p>
+<p>MuZik is a music player. It has no user accounts of its own, shows no ads,
+and does not sell personal data. This page explains exactly what data the app
+touches and why.</p>
+
+<h2>Data stored on your device only</h2>
+<ul>
+<li>Your music library index (song titles, artists, file paths) read from your
+device storage, only after you grant the audio-files permission.</li>
+<li>Liked songs, playlists, play history, listening habits used for on-device
+mixes, settings, and Continue Listening position.</li>
+<li>A local crash log (app errors only), which leaves the device only if you
+tap Share in Profile.</li>
+</ul>
+<p>Uninstalling the app deletes this data.</p>
+
+<h2>Permissions</h2>
+<ul>
+<li><strong>Audio files (READ_MEDIA_AUDIO):</strong> to find and play songs on
+your device. Asked only when you open your library.</li>
+<li><strong>Notifications:</strong> playback controls in the notification shade.</li>
+<li><strong>Display over other apps (optional, off by default):</strong> only
+for the floating song-change popup, only if you turn it on in Profile.</li>
+<li><strong>Microphone:</strong> MuZik does <em>not</em> hold microphone
+permission. Voice commands use your phone's built-in speech recognizer screen.</li>
+<li><strong>Internet / network state:</strong> online features below and MuZik Bridge.</li>
+</ul>
+
+<h2>Online features (when you use them)</h2>
+<ul>
+<li><strong>Online search/streaming:</strong> search terms and playback requests
+go to the third-party music service that provides the catalog, under that
+service's own privacy policy.</li>
+<li><strong>Mood mixes:</strong> if configured by the developer, a summary of
+recent listening (song titles/genres, no identity) may be sent to Google's
+Gemini API to generate mix suggestions. If not configured, mixes are generated
+entirely on-device.</li>
+<li><strong>Firebase:</strong> if configured, Firebase Authentication/Database
+may sync app data (e.g. likes/playlists) under Google's Firebase privacy terms.</li>
+</ul>
+
+<h2>MuZik Bridge (phone-to-laptop cross-play)</h2>
+<ul>
+<li>Bridge is off by default and starts only when you turn it on.</li>
+<li>Pairing uses a one-time code plus your approval on the phone.</li>
+<li><strong>LAN mode:</strong> data travels directly between your devices on
+your local network.</li>
+<li><strong>Anywhere mode:</strong> messages pass through a public MQTT relay
+(EMQX/HiveMQ) so devices on different networks can meet. All control/state
+messages are end-to-end encrypted (ECDH + AES-256-GCM) with keys that exist
+only in memory; the relay can see connection metadata (timing, message sizes,
+IP addresses) but not song titles, queue, or commands. For online songs handed
+off to the laptop, the laptop streams audio directly from the music service.</li>
+<li>You can revoke a paired device at any time; sessions expire automatically.</li>
+</ul>
+
+<h2>Children</h2>
+<p>MuZik is not directed at children under 13 and collects no data from them knowingly.</p>
+
+<h2>Changes &amp; contact</h2>
+<p>Changes will be posted on this page with a new date. Questions: contact the
+developer, Nishant Kumar, via the GitHub repository
+(github.com/Trnnt/music-player-android).</p>
+</body></html>

@@ -12,7 +12,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.media.MediaScannerConnection
-import com.example.BuildConfig
+import com.nishantkumar.muzik.BuildConfig
 import com.example.data.Song
 import com.example.data.MusicPlayerManager
 import com.example.service.GeminiMoodService
@@ -339,7 +339,7 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun downloadSong(context: Context, song: Song) {
-        if (com.example.BuildConfig.STORE_SAFE_MODE) {
+        if (com.nishantkumar.muzik.BuildConfig.STORE_SAFE_MODE) {
             try {
                 android.widget.Toast.makeText(context, "Downloads are disabled in store-safe mode.", android.widget.Toast.LENGTH_SHORT).show()
             } catch (t: Throwable) {}
