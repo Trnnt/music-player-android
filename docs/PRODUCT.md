@@ -207,3 +207,23 @@ Honest limits:
 - The web player is a static page served from the repo
   (`bridge-web/index.html` via CDN); the pairing secrets ride in the URL
   fragment and are never sent to that host.
+
+## Phase 3 — Identity + polish (v1.7, no redesign)
+
+Current UI/layout/colors kept by owner decision. Polish within it:
+- Artist hero: explicit 46sp line height for the 2-line name (was
+  overlapping), taller hero, Follow/play row clears the hero bottom.
+- Floating song popup sits below the real status-bar height + 16dp
+  (was a fixed 48dp that overlapped tall status bars/cutouts).
+- First-run onboarding: 4 skippable pages shown once (what MuZik is,
+  Bridge Anywhere, gestures/Sage Tools, opt-in permissions).
+- Differentiators surfaced: Bridge Anywhere card on Home with live
+  status, "Bridge Anywhere & LAN" in Profile, Living Canvas mode
+  picker in Profile (also still in Sage Tools), Sage Tools tile
+  relabelled "Bridge Anywhere". No Sage Insight card on the player
+  surface (it stays inside Sage Tools only).
+- Trending online now shows an empty state with Retry instead of
+  silently disappearing when the fetch fails.
+- Feature audit: removed 5 unreachable duplicate/demo component
+  files (~1,800 lines: old BottomNav/MiniPlayer/NowPlaying/SongList
+  and the SkiperThemeToggles playground). All working features kept.

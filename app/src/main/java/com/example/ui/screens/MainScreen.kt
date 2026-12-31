@@ -110,6 +110,7 @@ import com.example.ui.player.PlayerBottomNav
 import com.example.ui.player.PlayerHomeScreen
 import com.example.ui.player.PlayerLibraryScreen
 import com.example.ui.player.PlayerMiniPlayer
+import com.example.ui.player.OnboardingOverlay
 import com.example.ui.player.PlayerNowPlaying
 import com.example.ui.player.PlayerPlaylistScreen
 import com.example.ui.player.PlayerProfileScreen
@@ -211,6 +212,10 @@ fun MainScreen(
     var tab by remember { mutableStateOf(PlayerTab.Home) }
     var destination by remember { mutableStateOf<Destination?>(null) }
     var showNowPlaying by remember { mutableStateOf(false) }
+    // First-run onboarding (Phase 3): shown once, skippable.
+    var showOnboarding by remember {
+        mutableStateOf(com.example.data.OnboardingStore.shouldShow(context))
+    }
 
     // Persisted library data
     var playlists by remember { mutableStateOf(PlaylistStore.loadPlaylists(context)) }
@@ -731,7 +736,9 @@ fun MainScreen(
                                     onOpenPlaylist = { playlist ->
                                         destination = Destination.Playlist(playlist.id)
                                     },
-                                    onGrantPermission = { requestLibraryPermission() }
+                                    onGrantPermission = { requestLibraryPermission() },
+                                    bridgeStatus = bridgeStatus,
+                                    onOpenBridge = { destination = Destination.Bridge }
                                 )
                                 PlayerTab.Search -> PlayerSearchScreen(
                                     query = searchQuery,
@@ -1006,6 +1013,15 @@ fun MainScreen(
                     onTap = { openNowPlaying() },
                     modifier = Modifier.align(Alignment.TopCenter)
                 )
+
+                if (showOnboarding) {
+                    OnboardingOverlay(
+                        onFinish = {
+                            com.example.data.OnboardingStore.markSeen(context)
+                            showOnboarding = false
+                        }
+                    )
+                }
 
                 // ---- Song context menu ----
                 menuSong?.let { song ->

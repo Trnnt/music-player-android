@@ -469,7 +469,7 @@ fun PlayerNowPlaying(
                     Text(
                         "PLAYING FROM",
                         color = theme.textSecondary,
-                        fontSize = 10.sp,
+                        fontSize = 11.sp,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
@@ -1404,7 +1404,7 @@ private fun SageToolsSheet(
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             ToolTile(
                 icon = Icons.Rounded.Cast,
-                label = "MuZik Bridge",
+                label = "Bridge Anywhere",
                 value = bridgeStatus,
                 active = bridgeStatus != "Off",
                 modifier = Modifier.fillMaxWidth(),
@@ -1488,7 +1488,7 @@ private fun SageToolsSheet(
             Spacer(Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    "Living background",
+                    "Living Canvas background",
                     color = theme.textPrimary,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Bold

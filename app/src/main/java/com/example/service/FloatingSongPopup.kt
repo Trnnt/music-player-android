@@ -240,7 +240,18 @@ object FloatingSongPopup {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            y = dp(48)
+            // Below the status bar / display cutout on every device:
+            // real status-bar height + breathing room (was a fixed
+            // 48dp, which overlapped tall status bars).
+            val statusBarId = context.resources.getIdentifier(
+                "status_bar_height", "dimen", "android"
+            )
+            val statusBarPx = if (statusBarId > 0) {
+                context.resources.getDimensionPixelSize(statusBarId)
+            } else {
+                dp(24)
+            }
+            y = statusBarPx + dp(16)
         }
         wm.addView(root, params)
         currentView = root

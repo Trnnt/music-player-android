@@ -692,7 +692,7 @@ fun PlayerArtistScreen(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(340.dp)
+                    .height(360.dp)
                     .background(heroSong?.color ?: Color(0xFF535353))
             ) {
                 if (heroSong != null && !heroSong.imageUrl.isNullOrEmpty()) {
@@ -749,12 +749,13 @@ fun PlayerArtistScreen(
                 Column(
                     modifier = Modifier
                         .align(Alignment.BottomStart)
-                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                        .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 18.dp)
                 ) {
                     Text(
                         artist,
                         color = theme.textPrimary,
                         fontSize = 40.sp,
+                        lineHeight = 46.sp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
@@ -772,7 +773,8 @@ fun PlayerArtistScreen(
                             if (moodTag != null) append(" · $moodTag mood")
                         },
                         color = theme.textSecondary,
-                        fontSize = 13.sp
+                        fontSize = 13.sp,
+                        lineHeight = 18.sp
                     )
                 }
             }
@@ -781,7 +783,7 @@ fun PlayerArtistScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                    .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(
@@ -1232,9 +1234,60 @@ fun PlayerProfileScreen(
         item {
             MenuItemRow(
                 icon = Icons.Rounded.Cast,
-                label = "MuZik Bridge — $bridgeStatus",
+                label = "Bridge Anywhere & LAN — $bridgeStatus",
                 onClick = onOpenBridge
             )
+        }
+        item {
+            // Living Canvas background mode, also in Sage Tools on the
+            // player; surfaced here so it is findable without playing.
+            val context = LocalContext.current
+            var canvasMode by remember {
+                mutableStateOf(com.example.data.PlaybackStore.loadBackgroundMode(context))
+            }
+            Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp)) {
+                Text(
+                    "Living Canvas background",
+                    color = theme.textPrimary,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    "Moving artwork (or the track's canvas video) behind " +
+                        "Now Playing. Also in Sage Tools while a song plays.",
+                    color = theme.textSecondary,
+                    fontSize = 13.sp,
+                    lineHeight = 18.sp
+                )
+                Spacer(Modifier.height(12.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("LIVING" to "Living", "STILL" to "Still", "OFF" to "Off")
+                        .forEach { (mode, label) ->
+                            val selected = canvasMode == mode
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(20.dp))
+                                    .background(if (selected) theme.primary else theme.surface)
+                                    .clickable {
+                                        canvasMode = mode
+                                        com.example.data.PlaybackStore
+                                            .saveBackgroundMode(context, mode)
+                                    }
+                                    .semantics {
+                                        contentDescription = "Living Canvas $label"
+                                    }
+                                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                            ) {
+                                Text(
+                                    label,
+                                    color = if (selected) Color.Black else theme.textPrimary,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                }
+            }
         }
         item {
             // Floating song popup: optional, off by default. Needs the

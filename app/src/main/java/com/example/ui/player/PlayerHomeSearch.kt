@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Cast
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Person
@@ -44,11 +45,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -92,6 +93,8 @@ fun PlayerHomeScreen(
     onOpenLiked: () -> Unit,
     onOpenPlaylist: (UserPlaylist) -> Unit,
     onGrantPermission: () -> Unit,
+    bridgeStatus: String = "Off",
+    onOpenBridge: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val theme = LocalPlayerTheme.current
@@ -150,6 +153,61 @@ fun PlayerHomeScreen(
                     options = listOf("All", "Music", "Mixes"),
                     selected = chip,
                     onSelect = { chip = it }
+                )
+            }
+        }
+
+        // Bridge Anywhere entry on Home — MuZik's differentiator must
+        // not be buried in Profile/Sage Tools (Phase 3).
+        item {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(theme.cardBg)
+                    .clickable { onOpenBridge() }
+                    .semantics {
+                        contentDescription =
+                            "Open Bridge Anywhere, currently $bridgeStatus"
+                    }
+                    .padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .background(theme.primary.copy(alpha = 0.16f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        Icons.Rounded.Cast,
+                        contentDescription = null,
+                        tint = theme.primary,
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
+                Spacer(Modifier.width(14.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        "Bridge Anywhere",
+                        color = theme.textPrimary,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 16.sp
+                    )
+                    Text(
+                        "Play on your laptop, any network · $bridgeStatus",
+                        color = theme.textSecondary,
+                        fontSize = 13.sp,
+                        lineHeight = 18.sp
+                    )
+                }
+                Text(
+                    "Open",
+                    color = theme.primary,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 14.sp
                 )
             }
         }
@@ -501,7 +559,7 @@ fun PlayerHomeScreen(
         }
 
         // Trending online — live results from the online service, real streams.
-        if (chip != "Mixes" && (trendingSongs.isNotEmpty() || isTrendingLoading)) {
+        if (chip != "Mixes") {
             item {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -525,6 +583,17 @@ fun PlayerHomeScreen(
                             )
                         }
                     }
+                }
+            }
+            if (!isTrendingLoading && trendingSongs.isEmpty()) {
+                item {
+                    EmptyState(
+                        icon = Icons.Rounded.Refresh,
+                        title = "Trending didn't load",
+                        subtitle = "Check your connection, then try again.",
+                        actionLabel = "Retry",
+                        onAction = onRefreshTrending
+                    )
                 }
             }
             items(trendingSongs.take(6)) { song ->
