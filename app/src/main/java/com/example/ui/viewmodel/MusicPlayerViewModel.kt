@@ -24,6 +24,8 @@ import com.google.firebase.FirebaseOptions
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.database.DatabaseReference
 import com.google.firebase.database.FirebaseDatabase
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.SetOptions
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -142,6 +144,16 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
 
     private val _isAuthLoading = MutableStateFlow(false)
     val isAuthLoading = _isAuthLoading.asStateFlow()
+
+    private val _userName = MutableStateFlow<String?>(null)
+    val userName = _userName.asStateFlow()
+
+    // Owner-only analytics (guarded by email + Firestore rules). Null = not loaded.
+    private val _adminStats = MutableStateFlow<String?>(null)
+    val adminStats = _adminStats.asStateFlow()
+    val isOwnerAccount: Boolean get() = _userEmail.value == OWNER_EMAIL
+
+    companion object { const val OWNER_EMAIL = "satroug36@gmail.com" }
 
     // Smart Mood-based Filter States using Gemini API
     private val _moodGreeting = MutableStateFlow<String?>(null)
@@ -585,6 +597,8 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
                 // Track current user
                 firebaseAuth?.currentUser?.let { user ->
                     _userEmail.value = user.email
+                    _userName.value = user.displayName
+                    upsertUserDoc(user.uid, user.displayName ?: "", user.email ?: "", isNew = false)
                     restoreUserState(user.uid)
                 }
             } catch (e: Throwable) {
@@ -679,20 +693,11 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     // Auth actions
-    fun signUpWithEmailAndPassword(email: String, password: String) {
+    fun signUpWithEmailAndPassword(name: String, email: String, password: String) {
         val auth = firebaseAuth
         if (auth == null) {
-            _isAuthLoading.value = true
-            viewModelScope.launch {
-                delay(1000)
-                sharedPrefs.edit()
-                    .putString("user_email", email)
-                    .putString("mock_acc_pwd_$email", password)
-                    .apply()
-                _userEmail.value = email
-                _isAuthLoading.value = false
-                _authError.value = null
-            }
+            // No fake login: Firebase not configured yet (see docs/FIREBASE_SETUP.md)
+            _authError.value = "Accounts not set up yet. Continue without account — music works fully."
             return
         }
 
@@ -706,8 +711,9 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
                         if (task.isSuccessful) {
                             val user = task.result?.user
                             _userEmail.value = user?.email
+                            _userName.value = name.ifBlank { null }
                             sharedPrefs.edit().putString("user_email", user?.email ?: "").apply()
-                            user?.uid?.let { restoreUserState(it) }
+                            user?.let { upsertUserDoc(it.uid, name, it.email ?: email, isNew = true); restoreUserState(it.uid) }
                         } else {
                             _authError.value = task.exception?.localizedMessage ?: "Sign up failed"
                         }
@@ -724,21 +730,8 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
     fun signInWithEmailAndPassword(email: String, password: String) {
         val auth = firebaseAuth
         if (auth == null) {
-            _isAuthLoading.value = true
-            viewModelScope.launch {
-                delay(1000)
-                val storedPwd = sharedPrefs.getString("mock_acc_pwd_$email", null)
-                if (storedPwd == null) {
-                    _authError.value = "Username does not exist. Please sign up."
-                } else if (storedPwd != password) {
-                    _authError.value = "Incorrect password."
-                } else {
-                    sharedPrefs.edit().putString("user_email", email).apply()
-                    _userEmail.value = email
-                    _authError.value = null
-                }
-                _isAuthLoading.value = false
-            }
+            // No fake login: Firebase not configured yet (see docs/FIREBASE_SETUP.md)
+            _authError.value = "Accounts not set up yet. Continue without account — music works fully."
             return
         }
 
@@ -753,7 +746,7 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
                             val user = task.result?.user
                             _userEmail.value = user?.email
                             sharedPrefs.edit().putString("user_email", user?.email ?: "").apply()
-                            user?.uid?.let { restoreUserState(it) }
+                            user?.let { upsertUserDoc(it.uid, it.displayName ?: "", it.email ?: email, isNew = false); restoreUserState(it.uid) }
                         } else {
                             _authError.value = task.exception?.localizedMessage ?: "Sign in failed"
                         }
@@ -767,6 +760,65 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
+    /** Firestore users/{uid} doc for owner analytics. Merge: createdAt only set on register. */
+    private fun upsertUserDoc(uid: String, name: String, email: String, isNew: Boolean) {
+        val app = firebaseApp ?: return
+        try {
+            val now = System.currentTimeMillis()
+            val doc = mutableMapOf<String, Any>(
+                "uid" to uid, "email" to email, "lastActiveAt" to now,
+                "appVersion" to com.nishantkumar.muzik.BuildConfig.VERSION_NAME,
+                "deviceModel" to (android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL)
+            )
+            if (name.isNotBlank()) doc["name"] = name
+            if (isNew) doc["createdAt"] = now
+            FirebaseFirestore.getInstance(app).collection("users").document(uid)
+                .set(doc, SetOptions.merge())
+                .addOnFailureListener { e -> Log.e("Firebase", "User doc write failed (rules?)", e) }
+        } catch (t: Throwable) { Log.e("Firebase", "User doc failed", t) }
+    }
+
+    fun sendPasswordReset(email: String) {
+        val auth = firebaseAuth ?: run {
+            _authError.value = "Accounts not set up yet."; return
+        }
+        if (email.isBlank()) { _authError.value = "Enter your email first."; return }
+        auth.sendPasswordResetEmail(email.trim())
+            .addOnSuccessListener { _authError.value = "Password reset email sent to $email" }
+            .addOnFailureListener { e -> _authError.value = e.localizedMessage ?: "Reset failed" }
+    }
+
+    fun deleteAccount() {
+        val user = firebaseAuth?.currentUser ?: return
+        val app = firebaseApp
+        if (app != null) {
+            try { FirebaseFirestore.getInstance(app).collection("users").document(user.uid).delete() }
+            catch (t: Throwable) { Log.e("Firebase", "Doc delete failed", t) }
+        }
+        user.delete()
+            .addOnSuccessListener { _userEmail.value = null; _userName.value = null
+                sharedPrefs.edit().remove("user_email").apply() }
+            .addOnFailureListener { e -> _authError.value =
+                "Delete failed: ${e.localizedMessage}. Sign in again, then delete." }
+    }
+
+    /** Owner only: registered + active today/7d from Firestore. Honest error if rules block. */
+    fun loadAdminStats() {
+        if (!isOwnerAccount) { _adminStats.value = "Owner account only."; return }
+        val app = firebaseApp ?: run { _adminStats.value = "Firebase not configured."; return }
+        _adminStats.value = "Loading..."
+        val now = System.currentTimeMillis(); val day = 24L*60*60*1000
+        FirebaseFirestore.getInstance(app).collection("users").get()
+            .addOnSuccessListener { snap ->
+                val docs = snap.documents
+                val today = docs.count { (it.getLong("lastActiveAt") ?: 0) > now - day }
+                val week = docs.count { (it.getLong("lastActiveAt") ?: 0) > now - 7*day }
+                _adminStats.value = "Registered: ${docs.size} · Active 24h: $today · Active 7d: $week"
+            }
+            .addOnFailureListener { e -> _adminStats.value =
+                "Stats blocked: ${e.localizedMessage}. Check Firestore rules (docs/firestore.rules)." }
+    }
+
     fun signOut() {
         try {
             firebaseAuth?.signOut()
@@ -775,6 +827,8 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
         }
         sharedPrefs.edit().remove("user_email").apply()
         _userEmail.value = null
+        _userName.value = null
+        _adminStats.value = null
         // Default values upon sign out
         MusicPlayerManager.setActiveIndex(-1)
     }

@@ -1,0 +1,21 @@
+rules_version = '2';
+// MuZik Firestore rules — paste in Firebase Console > Firestore > Rules.
+// Users read/write ONLY their own doc. Owner (developer) can read all user
+// docs for registered/active counts. Nobody can write another user's doc.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isOwner() {
+      return request.auth != null
+        && request.auth.token.email == 'satroug36@gmail.com'
+        && request.auth.token.email_verified == true;
+    }
+    match /users/{uid} {
+      allow read: if request.auth != null && (request.auth.uid == uid || isOwner());
+      allow create, update: if request.auth != null && request.auth.uid == uid;
+      allow delete: if request.auth != null && request.auth.uid == uid;
+    }
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

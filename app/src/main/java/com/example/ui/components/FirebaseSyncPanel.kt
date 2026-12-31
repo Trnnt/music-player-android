@@ -34,6 +34,7 @@ fun FirebaseSyncPanel(
     val error by viewModel.authError.collectAsState()
     val isLoading by viewModel.isAuthLoading.collectAsState()
 
+    var inputName by remember { mutableStateOf("") }
     var inputEmail by remember { mutableStateOf("") }
     var inputPassword by remember { mutableStateOf("") }
     var isSignUpMode by remember { mutableStateOf(false) }
@@ -71,7 +72,7 @@ fun FirebaseSyncPanel(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Cloud Sync Profile",
+                    text = "MuZik Account",
                     fontSize = 20.sp,
                     fontWeight = FontWeight.Bold,
                     color = themeColors.textPrimary,
@@ -155,12 +156,43 @@ fun FirebaseSyncPanel(
                         color = themeColors.textPrimary
                     )
                 }
+                if (viewModel.isOwnerAccount) {
+                    val stats by viewModel.adminStats.collectAsState()
+                    Text(
+                        text = stats ?: "Tap to load user stats",
+                        fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                        color = themeColors.primary, textAlign = TextAlign.Center,
+                        modifier = Modifier.clickable { viewModel.loadAdminStats() }
+                    )
+                }
+                Text(
+                    text = "Delete account",
+                    fontSize = 12.sp, color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.clickable { viewModel.deleteAccount() }
+                )
             } else {
                 // Auth form inputs
                 Column(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    if (isSignUpMode) {
+                        OutlinedTextField(
+                            value = inputName,
+                            onValueChange = { inputName = it },
+                            label = { Text("Your Name") },
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = themeColors.primary,
+                                focusedLabelColor = themeColors.primary,
+                                unfocusedBorderColor = themeColors.textSecondary.copy(alpha = 0.5f),
+                                unfocusedLabelColor = themeColors.textSecondary,
+                                focusedTextColor = themeColors.textPrimary,
+                                unfocusedTextColor = themeColors.textPrimary
+                            ),
+                            singleLine = true
+                        )
+                    }
                     OutlinedTextField(
                         value = inputEmail,
                         onValueChange = { inputEmail = it },
@@ -224,9 +256,9 @@ fun FirebaseSyncPanel(
                             enabled = !isLoading
                         ) {
                             if (isSignUpMode) {
-                                viewModel.signUpWithEmailAndPassword(inputEmail, inputPassword)
+                                viewModel.signUpWithEmailAndPassword(inputName, inputEmail.trim(), inputPassword)
                             } else {
-                                viewModel.signInWithEmailAndPassword(inputEmail, inputPassword)
+                                viewModel.signInWithEmailAndPassword(inputEmail.trim(), inputPassword)
                             }
                         },
                     contentAlignment = Alignment.Center
@@ -261,6 +293,25 @@ fun FirebaseSyncPanel(
                         modifier = Modifier.clickable { isSignUpMode = !isSignUpMode }
                     )
                 }
+                if (!isSignUpMode) {
+                    Text(
+                        text = "Forgot password?",
+                        fontSize = 12.sp, fontWeight = FontWeight.Bold,
+                        color = themeColors.primary,
+                        modifier = Modifier.clickable { viewModel.sendPasswordReset(inputEmail) }
+                    )
+                }
+                Text(
+                    text = "Continue without account",
+                    fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                    color = themeColors.textSecondary,
+                    modifier = Modifier.clickable { onClose() }
+                )
+                Text(
+                    text = "Music is never locked behind login. Account only syncs likes & playlists.",
+                    fontSize = 11.sp, color = themeColors.textSecondary,
+                    textAlign = TextAlign.Center
+                )
             }
         }
     }

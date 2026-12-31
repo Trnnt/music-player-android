@@ -61,6 +61,15 @@ off to the laptop, the laptop streams audio directly from the music service.</li
 <li>You can revoke a paired device at any time; sessions expire automatically.</li>
 </ul>
 
+<h2>Accounts (optional)</h2>
+<p>Creating a MuZik account is optional; music is never locked behind login.
+If you register, Firebase Authentication stores your email and password
+(password handled by Firebase, never stored by the app), and Firestore stores
+your name, email, registration date, last-active date, app version, and device
+model so the developer can see how many people use MuZik. Likes/playlists may
+sync to your account. Delete your account anytime in Profile → MuZik Account →
+Delete account, which removes your account and user document.</p>
+
 <h2>Children</h2>
 <p>MuZik is not directed at children under 13 and collects no data from them knowingly.</p>
 
