@@ -308,7 +308,7 @@ class MusicService : Service() {
         )
 
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(com.example.R.drawable.ic_play_crisp)
+            .setSmallIcon(com.nishantkumar.muzik.R.drawable.ic_play_crisp)
             .setContentTitle(activeSong?.title ?: "MuZik Bridge")
             .setContentText(
                 when {
@@ -335,21 +335,21 @@ class MusicService : Service() {
             .setOnlyAlertOnce(true)
             .setShowWhen(false)
             .addAction(
-                com.example.R.drawable.ic_prev_crisp, "Previous",
+                com.nishantkumar.muzik.R.drawable.ic_prev_crisp, "Previous",
                 servicePendingIntent(1, ACTION_PREV)
             )
             .addAction(
-                if (isPlaying) com.example.R.drawable.ic_pause_crisp
-                else com.example.R.drawable.ic_play_crisp,
+                if (isPlaying) com.nishantkumar.muzik.R.drawable.ic_pause_crisp
+                else com.nishantkumar.muzik.R.drawable.ic_play_crisp,
                 if (isPlaying) "Pause" else "Play",
                 servicePendingIntent(2, ACTION_PLAY_PAUSE)
             )
             .addAction(
-                com.example.R.drawable.ic_next_crisp, "Next",
+                com.nishantkumar.muzik.R.drawable.ic_next_crisp, "Next",
                 servicePendingIntent(3, ACTION_NEXT)
             )
             .addAction(
-                com.example.R.drawable.ic_close_crisp, "Dismiss",
+                com.nishantkumar.muzik.R.drawable.ic_close_crisp, "Dismiss",
                 servicePendingIntent(4, ACTION_CLOSE)
             )
             .setStyle(
@@ -392,7 +392,7 @@ class MusicService : Service() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
         val builder = NotificationCompat.Builder(this, CHANNEL_SONG_CHANGE_ID)
-            .setSmallIcon(com.example.R.drawable.ic_play_crisp)
+            .setSmallIcon(com.nishantkumar.muzik.R.drawable.ic_play_crisp)
             .setLargeIcon(createSongIconBitmap(song.title, song.colorHex))
             .setContentTitle("Now Playing")
             .setContentText("${song.title} — ${song.artist}")

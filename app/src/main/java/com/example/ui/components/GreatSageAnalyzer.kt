@@ -220,7 +220,7 @@ fun GreatSageAnalyzerDialog(
                     modifier = Modifier
                         .size(160.dp)
                         .scale(if (isPlaying) breathingScale else 1.0f),
-                    logoResId = com.example.R.drawable.rimuru_logo,
+                    logoResId = com.nishantkumar.muzik.R.drawable.rimuru_logo,
                     logoSizePercent = 0.38f,
                     isPlaying = isPlaying || isAnalyzing || isOracleProcessing
                 )

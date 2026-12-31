@@ -32,7 +32,7 @@ import kotlin.math.sin
 @Composable
 fun RoseTrailLogoVisualizer(
     modifier: Modifier = Modifier,
-    logoResId: Int = com.example.R.drawable.rimuru_logo,
+    logoResId: Int = com.nishantkumar.muzik.R.drawable.rimuru_logo,
     logoSizePercent: Float = 0.42f,
     isPlaying: Boolean = true
 ) {
